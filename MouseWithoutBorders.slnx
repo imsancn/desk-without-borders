@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/Compat/MouseWithoutBorders.Compat.csproj" />
+  <Project Path="src/MouseWithoutBorders/MouseWithoutBorders.csproj" />
+  <Project Path="src/MouseWithoutBordersHelper/MouseWithoutBordersHelper.csproj" />
+  <Project Path="src/MouseWithoutBordersService/MouseWithoutBordersService.csproj" />
+</Solution>

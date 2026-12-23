@@ -1,0 +1,83 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>MouseWithoutBorders</AssemblyName>
+    <RootNamespace>MouseWithoutBorders</RootNamespace>
+    <ApplicationIcon>Logo.ico</ApplicationIcon>
+    <NoWin32Manifest>true</NoWin32Manifest>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+    <ImportWindowsDesktopTargets>true</ImportWindowsDesktopTargets>
+    <ErrorOnDuplicatePublishOutputFiles>false</ErrorOnDuplicatePublishOutputFiles>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <DefineConstants>TRACE;DEBUG;SHOW_ON_WINLOGON;CUSTOMIZE_LOGON_SCREEN</DefineConstants>
+    <UseVSHostingProcess>false</UseVSHostingProcess>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DefineConstants>TRACE;SHOW_ON_WINLOGON;CUSTOMIZE_LOGON_SCREEN</DefineConstants>
+    <UseVSHostingProcess>false</UseVSHostingProcess>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.InteropServices.ComVisible">
+      <_Parameter1>false</_Parameter1>
+      <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="Control\Machine2.Designer.cs" />
+    <Compile Remove="Control\MachineMatrix.Designer.cs" />
+    <Compile Remove="Form\frmLogon.cs" />
+    <Compile Remove="Form\frmLogon.Designer.cs" />
+    <Compile Remove="Form\Settings\SettingsPage.Designer.cs" />
+    <Compile Remove="Form\Settings\SettingsPage1.Designer.cs" />
+    <Compile Remove="Form\Settings\SettingsPage2.Designer.cs" />
+    <Compile Remove="Form\Settings\SettingsPage3.Designer.cs" />
+    <Compile Remove="Form\Settings\SettingsPage4.Designer.cs" />
+    <EmbeddedResource Remove="Control\Machine2.resx" />
+    <EmbeddedResource Remove="Control\MachineMatrix.resx" />
+    <EmbeddedResource Remove="Form\frmLogon.resx" />
+    <EmbeddedResource Remove="Form\Settings\SettingsPage.resx" />
+    <EmbeddedResource Remove="Form\Settings\SettingsPage1.resx" />
+    <EmbeddedResource Remove="Form\Settings\SettingsPage2.resx" />
+    <EmbeddedResource Remove="Form\Settings\SettingsPage3.resx" />
+    <EmbeddedResource Remove="Form\Settings\SettingsPage4.resx" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="MouseWithoutBorders.exe.manifest">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <Content Include="Icon\*.png" />
+    <Content Include="Logo.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Update="Properties\Images.Designer.cs">
+      <DesignTime>True</DesignTime>
+      <AutoGen>True</AutoGen>
+      <DependentUpon>Images.resx</DependentUpon>
+    </Compile>
+    <EmbeddedResource Update="Properties\Images.resx">
+      <Generator>ResXFileCodeGenerator</Generator>
+      <LastGenOutput>Images.Designer.cs</LastGenOutput>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MessagePack" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" />
+    <PackageReference Include="Newtonsoft.Json" />
+    <PackageReference Include="StreamJsonRpc" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Compat\MouseWithoutBorders.Compat.csproj" />
+  </ItemGroup>
+</Project>

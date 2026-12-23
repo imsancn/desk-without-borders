@@ -1,0 +1,5 @@
+﻿Repository: https://github.com/microsoft/PowerToys
+Branch: main
+Commit: 9c158304dc9e30ab2cc28c7e3c86a089a8db6fd2
+Date: 2026-12-23 02:31:46 +0000
+
