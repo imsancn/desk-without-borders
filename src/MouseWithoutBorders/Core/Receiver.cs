@@ -150,6 +150,11 @@ internal static class Receiver
                             InputSimulation.MoveMouseRelative(
                                 package.Md.X < 0 ? package.Md.X + Event.MOVE_MOUSE_RELATIVE : package.Md.X - Event.MOVE_MOUSE_RELATIVE,
                                 package.Md.Y < 0 ? package.Md.Y + Event.MOVE_MOUSE_RELATIVE : package.Md.Y - Event.MOVE_MOUSE_RELATIVE);
+                            if (Common.MainFormVisible && !DragDrop.IsDropping)
+                            {
+                                Helper.MainFormDot();
+                            }
+
                             _ = NativeMethods.GetCursorPos(ref lastXY);
 
                             Point p = MachineStuff.MoveToMyNeighbourIfNeeded(lastXY.X, lastXY.Y, Common.MachineID);
@@ -388,8 +393,8 @@ internal static class Receiver
 
             case PackageType.HideMouse:
                 Clipboard.HasSwitchedMachineSinceLastCopy = true;
-                Common.HideMouseCursor(true);
                 Helper.MainFormDotEx(false);
+                Common.HideMouseCursor(true);
                 InitAndCleanup.ReleaseAllKeys();
                 break;
 

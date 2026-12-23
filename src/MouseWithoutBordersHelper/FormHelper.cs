@@ -431,20 +431,12 @@ namespace MouseWithoutBorders
                     break;
 
                 case 0x407:
-                    Program.DotForm.SetPosition(m.WParam.ToInt32(), m.LParam.ToInt32());
-                    Program.DotForm.TopMost = true;
-                    Program.DotForm.Show();
-                    Application.DoEvents();
-
-                    // Simulate input to help bring to the foreground, as it doesn't seem to work in every case otherwise.
-                    NativeMethods.INPUT input = new NativeMethods.INPUT { type = (int)NativeMethods.InputType.INPUT_MOUSE, mi = { } };
-                    NativeMethods.INPUT[] inputs = new NativeMethods.INPUT[] { input };
-                    _ = NativeMethods.SendInput(1, inputs, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
-                    m.Result = SetForeGround() ? new IntPtr(1) : IntPtr.Zero;
+                    Program.DotForm.ShowAt(unchecked((int)m.WParam.ToInt64()), unchecked((int)m.LParam.ToInt64()));
+                    m.Result = new IntPtr(1);
                     break;
 
                 case 0x408:
-                    Program.DotForm.Hide();
+                    Program.DotForm.HideDot();
                     break;
 
                 case 0x400:
@@ -463,41 +455,6 @@ namespace MouseWithoutBorders
                 default:
                     base.WndProc(ref m);
                     break;
-            }
-        }
-
-        private bool SetForeGround()
-        {
-            string logTag = nameof(SetForeGround);
-            IntPtr foreGroundWindow = NativeMethods.GetForegroundWindow();
-
-            if (foreGroundWindow == Program.DotForm.Handle)
-            {
-                SendLog($"{logTag}.Foreground window is already the dot form: {foreGroundWindow}.");
-                return true;
-            }
-
-            Program.DotForm.Activate();
-
-            bool setForegroundWindow = NativeMethods.SetForegroundWindow(Program.DotForm.Handle);
-            SendLog($"{logTag}.{nameof(NativeMethods.SetForegroundWindow)}({Program.DotForm.Handle}) returned: {setForegroundWindow}.");
-
-            return LogForeGroundWindow(logTag);
-        }
-
-        private bool LogForeGroundWindow(string logTag)
-        {
-            IntPtr foreGroundWindow = NativeMethods.GetForegroundWindow();
-
-            if (foreGroundWindow == Program.DotForm.Handle)
-            {
-                SendLog($"{logTag}.Foreground window is now the dot form: {Program.DotForm.Handle}.");
-                return true;
-            }
-            else
-            {
-                SendLog($"{logTag}.Foreground window is: [{foreGroundWindow}].");
-                return false;
             }
         }
 

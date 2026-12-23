@@ -342,8 +342,8 @@ namespace MouseWithoutBorders
             this.checkBoxHideMouse.Name = "checkBoxHideMouse";
             this.checkBoxHideMouse.Size = new System.Drawing.Size(156, 17);
             this.checkBoxHideMouse.TabIndex = 169;
-            this.checkBoxHideMouse.Text = "在屏幕边缘隐藏鼠标(&H)";
-            this.toolTip.SetToolTip(this.checkBoxHideMouse, "切换到其他电脑时，将本机鼠标指针隐藏到屏幕顶部边缘，以确保键盘输入正确切换。");
+            this.checkBoxHideMouse.Text = "切换后隐藏鼠标指针(&H)";
+            this.toolTip.SetToolTip(this.checkBoxHideMouse, "切换到其他电脑时在移出位置隐藏本机鼠标指针（取消勾选则停留在移出位置保持显示），不会将光标移至屏幕顶部或激活桌面内容。");
             this.checkBoxHideMouse.UseVisualStyleBackColor = true;
             this.checkBoxHideMouse.CheckedChanged += new System.EventHandler(this.CheckBoxHideMouse_CheckedChanged);
             // 

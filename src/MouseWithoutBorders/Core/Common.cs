@@ -1549,20 +1549,64 @@ internal static class Common
             MachineStuff.PrimaryScreenBounds.Top + ((MachineStuff.PrimaryScreenBounds.Bottom - MachineStuff.PrimaryScreenBounds.Top) / 2));
     }
 
+    internal static Point GetHiddenCursorPosition()
+    {
+        MyRectangle bounds = MachineStuff.PrimaryScreenBounds;
+        int width = bounds.Right - bounds.Left;
+        int height = bounds.Bottom - bounds.Top;
+
+        if (width <= 0 || height <= 0)
+        {
+            Rectangle primary = Screen.PrimaryScreen.Bounds;
+            return new Point(primary.Left + (primary.Width / 2), primary.Top + (primary.Height / 2));
+        }
+
+        return new Point(bounds.Left + (width / 2), bounds.Top + (height / 2));
+    }
+
     internal static void HideMouseCursor(bool byHideMouseMessage)
     {
-        Common.LastPos = new Point(
-            MachineStuff.PrimaryScreenBounds.Left + ((MachineStuff.PrimaryScreenBounds.Right - MachineStuff.PrimaryScreenBounds.Left) / 2),
-            Setting.Values.HideMouse ? 4 : MachineStuff.PrimaryScreenBounds.Top + ((MachineStuff.PrimaryScreenBounds.Bottom - MachineStuff.PrimaryScreenBounds.Top) / 2));
-
-        if ((MachineStuff.desMachineID != MachineID && MachineStuff.desMachineID != ID.ALL) || byHideMouseMessage)
+        Point currentPos = default;
+        if (!NativeMethods.GetCursorPos(ref currentPos))
         {
+            currentPos = GetHiddenCursorPosition();
+        }
+
+        Common.LastPos = currentPos;
+
+        if (((MachineStuff.desMachineID != MachineID && MachineStuff.desMachineID != ID.ALL) || byHideMouseMessage) && Setting.Values.HideMouse)
+        {
+            if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop && Helper.LastDotPosition != Common.LastPos)
+            {
+                Helper.LastDotPosition = Common.LastPos;
+                _ = Helper.SendMessageToHelper(0x407, new IntPtr(Common.LastPos.X), new IntPtr(Common.LastPos.Y), false);
+            }
+
             _ = NativeMethods.SetCursorPos(Common.LastPos.X, Common.LastPos.Y);
             _ = NativeMethods.GetCursorPos(ref Common.lastPos);
-            Logger.LogDebug($"+++++ HideMouseCursor, byHideMouseMessage = {byHideMouseMessage}");
+            Logger.LogDebug($"+++++ HideMouseCursor, byHideMouseMessage = {byHideMouseMessage}, pos = {Common.LastPos}");
         }
 
         CustomCursor.ShowFakeMouseCursor(int.MinValue, int.MinValue);
+    }
+
+    internal static void ParkMouseCursorForHookFallback()
+    {
+        Point parkPos = GetHiddenCursorPosition();
+        Common.LastPos = parkPos;
+
+        if (MachineStuff.desMachineID != MachineID && MachineStuff.desMachineID != ID.ALL)
+        {
+            if (Setting.Values.HideMouse && !Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
+            {
+                Helper.LastDotPosition = parkPos;
+                _ = Helper.SendMessageToHelper(0x407, new IntPtr(parkPos.X), new IntPtr(parkPos.Y), false);
+            }
+
+            _ = NativeMethods.SetCursorPos(parkPos.X, parkPos.Y);
+            _ = NativeMethods.GetCursorPos(ref Common.lastPos);
+            Logger.LogDebug($"+++++ ParkMouseCursorForHookFallback, pos = {Common.LastPos}");
+        }
     }
 
     internal static string GetText(IntPtr hWnd)

@@ -5,6 +5,7 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 // <summary>
@@ -49,6 +50,127 @@ namespace MouseWithoutBorders
             if (e.CloseReason != CloseReason.WindowsShutDown)
             {
                 // e.Cancel = true;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            RegisterRawMouseInput();
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            UnregisterRawMouseInput();
+            base.OnHandleDestroyed(e);
+        }
+
+        private void RegisterRawMouseInput()
+        {
+            NativeMethods.RAWINPUTDEVICE[] devices =
+            {
+                new NativeMethods.RAWINPUTDEVICE
+                {
+                    usUsagePage = 0x01,
+                    usUsage = 0x02,
+                    dwFlags = NativeMethods.RIDEV_INPUTSINK,
+                    hwndTarget = Handle,
+                },
+            };
+
+            bool registered = NativeMethods.RegisterRawInputDevices(devices, (uint)devices.Length, (uint)Marshal.SizeOf<NativeMethods.RAWINPUTDEVICE>());
+            InputHook.RawInputRegistered = registered;
+            if (!registered)
+            {
+                Logger.Log($"RegisterRawInputDevices failed, error code: {Marshal.GetLastWin32Error()}");
+            }
+            else
+            {
+                Logger.LogDebug("RegisterRawInputDevices succeeded for mouse input sink.");
+            }
+        }
+
+        private static void UnregisterRawMouseInput()
+        {
+            InputHook.RawInputRegistered = false;
+            NativeMethods.RAWINPUTDEVICE[] devices =
+            {
+                new NativeMethods.RAWINPUTDEVICE
+                {
+                    usUsagePage = 0x01,
+                    usUsage = 0x02,
+                    dwFlags = NativeMethods.RIDEV_REMOVE,
+                    hwndTarget = IntPtr.Zero,
+                },
+            };
+
+            _ = NativeMethods.RegisterRawInputDevices(devices, (uint)devices.Length, (uint)Marshal.SizeOf<NativeMethods.RAWINPUTDEVICE>());
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM.WM_INPUT)
+            {
+                ProcessRawInput(m.LParam);
+            }
+
+            base.WndProc(ref m);
+        }
+
+        private static unsafe void ProcessRawInput(IntPtr hRawInput)
+        {
+            uint headerSize = (uint)Marshal.SizeOf<NativeMethods.RAWINPUTHEADER>();
+            uint minSize = (uint)Marshal.SizeOf<NativeMethods.RAWINPUT_MOUSE>();
+            uint dwSize = 0;
+
+            if (NativeMethods.GetRawInputData(hRawInput, NativeMethods.RID_INPUT, IntPtr.Zero, ref dwSize, headerSize) == uint.MaxValue || dwSize < minSize)
+            {
+                return;
+            }
+
+            if (dwSize <= 128)
+            {
+                byte* stackBuffer = stackalloc byte[(int)dwSize];
+                if (NativeMethods.GetRawInputData(hRawInput, NativeMethods.RID_INPUT, (IntPtr)stackBuffer, ref dwSize, headerSize) != dwSize)
+                {
+                    return;
+                }
+
+                DispatchRawMouseBuffer(stackBuffer);
+            }
+            else
+            {
+                byte[] heapBuffer = new byte[dwSize];
+                fixed (byte* ptr = heapBuffer)
+                {
+                    if (NativeMethods.GetRawInputData(hRawInput, NativeMethods.RID_INPUT, (IntPtr)ptr, ref dwSize, headerSize) != dwSize)
+                    {
+                        return;
+                    }
+
+                    DispatchRawMouseBuffer(ptr);
+                }
+            }
+        }
+
+        private static unsafe void DispatchRawMouseBuffer(byte* buffer)
+        {
+            NativeMethods.RAWINPUT_MOUSE* raw = (NativeMethods.RAWINPUT_MOUSE*)buffer;
+            if (raw->header.dwType != NativeMethods.RIM_TYPEMOUSE)
+            {
+                return;
+            }
+
+            if ((raw->mouse.usFlags & NativeMethods.MOUSE_MOVE_ABSOLUTE) != 0)
+            {
+                return;
+            }
+
+            int dx = raw->mouse.lLastX;
+            int dy = raw->mouse.lLastY;
+            if (dx != 0 || dy != 0)
+            {
+                Common.Hook?.ProcessRawMouseMove(dx, dy);
             }
         }
 

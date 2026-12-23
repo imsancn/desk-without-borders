@@ -69,6 +69,8 @@ namespace MouseWithoutBorders.Class
 
         private int hMouseHook;
         private int hKeyboardHook;
+        private int pendingHookMoves;
+        private bool usingHookDeltaFallback;
         private static NativeMethods.HookProc mouseHookProcedure;
         private static NativeMethods.HookProc keyboardHookProcedure;
 
@@ -90,6 +92,8 @@ namespace MouseWithoutBorders.Class
         internal static bool CtrlDown { get; private set; }
 
         internal static bool EasyMouseKeyDown { get; set; }
+
+        internal static bool RawInputRegistered { get; set; }
 
         internal InputHook()
         {
@@ -202,6 +206,91 @@ namespace MouseWithoutBorders.Class
             }
         }
 
+        private bool ConsumeSwitchLocationIfNeeded()
+        {
+            if (MachineStuff.SwitchLocation.Count > 0 && MachineStuff.NewDesMachineID != Common.MachineID && MachineStuff.NewDesMachineID != ID.ALL)
+            {
+                MachineStuff.SwitchLocation.Count--;
+
+                if (MachineStuff.SwitchLocation.X > Event.XY_BY_PIXEL - 100000 || MachineStuff.SwitchLocation.Y > Event.XY_BY_PIXEL - 100000)
+                {
+                    hookCallbackMouseData.X = MachineStuff.SwitchLocation.X - Event.XY_BY_PIXEL;
+                    hookCallbackMouseData.Y = MachineStuff.SwitchLocation.Y - Event.XY_BY_PIXEL;
+                }
+                else
+                {
+                    hookCallbackMouseData.X = (MachineStuff.SwitchLocation.X * Common.ScreenWidth / 65535) + MachineStuff.PrimaryScreenBounds.Left;
+                    hookCallbackMouseData.Y = (MachineStuff.SwitchLocation.Y * Common.ScreenHeight / 65535) + MachineStuff.PrimaryScreenBounds.Top;
+                }
+
+                Common.HideMouseCursor(false);
+                return true;
+            }
+
+            return false;
+        }
+
+        private void DispatchRemoteMouseMove(int dx, int dy)
+        {
+            hookCallbackMouseData.X += dx;
+            hookCallbackMouseData.Y += dy;
+
+            if (hookCallbackMouseData.X < MachineStuff.PrimaryScreenBounds.Left)
+            {
+                hookCallbackMouseData.X = MachineStuff.PrimaryScreenBounds.Left - 1;
+            }
+            else if (hookCallbackMouseData.X > MachineStuff.PrimaryScreenBounds.Right)
+            {
+                hookCallbackMouseData.X = MachineStuff.PrimaryScreenBounds.Right + 1;
+            }
+
+            if (hookCallbackMouseData.Y < MachineStuff.PrimaryScreenBounds.Top)
+            {
+                hookCallbackMouseData.Y = MachineStuff.PrimaryScreenBounds.Top - 1;
+            }
+            else if (hookCallbackMouseData.Y > MachineStuff.PrimaryScreenBounds.Bottom)
+            {
+                hookCallbackMouseData.Y = MachineStuff.PrimaryScreenBounds.Bottom + 1;
+            }
+
+            dx += dx < 0 ? -Event.MOVE_MOUSE_RELATIVE : Event.MOVE_MOUSE_RELATIVE;
+            dy += dy < 0 ? -Event.MOVE_MOUSE_RELATIVE : Event.MOVE_MOUSE_RELATIVE;
+
+            hookCallbackMouseData.dwFlags = WM.WM_MOUSEMOVE;
+            hookCallbackMouseData.WheelDelta = 0;
+
+            MouseEvent?.Invoke(hookCallbackMouseData, dx, dy);
+            DragDrop.DragDropStep01(WM.WM_MOUSEMOVE);
+            DragDrop.DragDropStep09(WM.WM_MOUSEMOVE);
+        }
+
+        internal void ProcessRawMouseMove(int dx, int dy)
+        {
+            pendingHookMoves = 0;
+            usingHookDeltaFallback = false;
+
+            if (!RealData || MouseEvent == null || MachineStuff.NewDesMachineID == Common.MachineID || MachineStuff.NewDesMachineID == ID.ALL)
+            {
+                return;
+            }
+
+            Event.InputEventCount++;
+            Event.RealInputEventCount++;
+
+            if (ConsumeSwitchLocationIfNeeded())
+            {
+                hookCallbackMouseData.dwFlags = WM.WM_MOUSEMOVE;
+                hookCallbackMouseData.WheelDelta = 0;
+                MouseEvent(hookCallbackMouseData, 0, 0);
+                DragDrop.DragDropStep01(WM.WM_MOUSEMOVE);
+                DragDrop.DragDropStep09(WM.WM_MOUSEMOVE);
+            }
+            else
+            {
+                DispatchRemoteMouseMove(dx, dy);
+            }
+        }
+
         private int MouseHookProc(int nCode, int wParam, IntPtr lParam)
         {
             int rv = 1, dx = 0, dy = 0;
@@ -225,6 +314,8 @@ namespace MouseWithoutBorders.Class
                     if (MachineStuff.NewDesMachineID == Common.MachineID || MachineStuff.NewDesMachineID == ID.ALL)
                     {
                         local = true;
+                        pendingHookMoves = 0;
+                        usingHookDeltaFallback = false;
                         if (Common.MainFormVisible && !DragDrop.IsDropping)
                         {
                             Helper.MainFormDot();
@@ -262,61 +353,55 @@ namespace MouseWithoutBorders.Class
                             {
                                 CustomCursor.ShowFakeMouseCursor(int.MinValue, int.MinValue);
                             }
+
+                            MouseEvent(hookCallbackMouseData, dx, dy);
+                            DragDrop.DragDropStep01(wParam);
+                            DragDrop.DragDropStep09(wParam);
                         }
-                        else
+                        else if (wParam == WM.WM_MOUSEMOVE)
                         {
-                            if (MachineStuff.SwitchLocation.Count > 0 && MachineStuff.NewDesMachineID != Common.MachineID && MachineStuff.NewDesMachineID != ID.ALL)
+                            if (ConsumeSwitchLocationIfNeeded())
                             {
-                                MachineStuff.SwitchLocation.Count--;
-
-                                if (MachineStuff.SwitchLocation.X > Event.XY_BY_PIXEL - 100000 || MachineStuff.SwitchLocation.Y > Event.XY_BY_PIXEL - 100000)
+                                MouseEvent(hookCallbackMouseData, 0, 0);
+                                DragDrop.DragDropStep01(wParam);
+                                DragDrop.DragDropStep09(wParam);
+                            }
+                            else if (RawInputRegistered && !usingHookDeltaFallback)
+                            {
+                                pendingHookMoves++;
+                                if (pendingHookMoves >= 5)
                                 {
-                                    hookCallbackMouseData.X = MachineStuff.SwitchLocation.X - Event.XY_BY_PIXEL;
-                                    hookCallbackMouseData.Y = MachineStuff.SwitchLocation.Y - Event.XY_BY_PIXEL;
-                                }
-                                else
-                                {
-                                    hookCallbackMouseData.X = (MachineStuff.SwitchLocation.X * Common.ScreenWidth / 65535) + MachineStuff.PrimaryScreenBounds.Left;
-                                    hookCallbackMouseData.Y = (MachineStuff.SwitchLocation.Y * Common.ScreenHeight / 65535) + MachineStuff.PrimaryScreenBounds.Top;
+                                    usingHookDeltaFallback = true;
+                                    Common.ParkMouseCursorForHookFallback();
                                 }
 
-                                Common.HideMouseCursor(false);
+                                DragDrop.DragDropStep01(wParam);
+                                DragDrop.DragDropStep09(wParam);
                             }
                             else
                             {
-                                dx = mouseHookStruct.Pt.x - Common.LastPos.X;
-                                dy = mouseHookStruct.Pt.y - Common.LastPos.Y;
-
-                                hookCallbackMouseData.X += dx;
-                                hookCallbackMouseData.Y += dy;
-
-                                if (hookCallbackMouseData.X < MachineStuff.PrimaryScreenBounds.Left)
+                                if (!usingHookDeltaFallback)
                                 {
-                                    hookCallbackMouseData.X = MachineStuff.PrimaryScreenBounds.Left - 1;
+                                    usingHookDeltaFallback = true;
+                                    Common.ParkMouseCursorForHookFallback();
+                                    DragDrop.DragDropStep01(wParam);
+                                    DragDrop.DragDropStep09(wParam);
                                 }
-                                else if (hookCallbackMouseData.X > MachineStuff.PrimaryScreenBounds.Right)
+                                else
                                 {
-                                    hookCallbackMouseData.X = MachineStuff.PrimaryScreenBounds.Right + 1;
+                                    dx = mouseHookStruct.Pt.x - Common.LastPos.X;
+                                    dy = mouseHookStruct.Pt.y - Common.LastPos.Y;
+                                    DispatchRemoteMouseMove(dx, dy);
                                 }
-
-                                if (hookCallbackMouseData.Y < MachineStuff.PrimaryScreenBounds.Top)
-                                {
-                                    hookCallbackMouseData.Y = MachineStuff.PrimaryScreenBounds.Top - 1;
-                                }
-                                else if (hookCallbackMouseData.Y > MachineStuff.PrimaryScreenBounds.Bottom)
-                                {
-                                    hookCallbackMouseData.Y = MachineStuff.PrimaryScreenBounds.Bottom + 1;
-                                }
-
-                                dx += dx < 0 ? -Event.MOVE_MOUSE_RELATIVE : Event.MOVE_MOUSE_RELATIVE;
-                                dy += dy < 0 ? -Event.MOVE_MOUSE_RELATIVE : Event.MOVE_MOUSE_RELATIVE;
                             }
                         }
-
-                        MouseEvent(hookCallbackMouseData, dx, dy);
-
-                        DragDrop.DragDropStep01(wParam);
-                        DragDrop.DragDropStep09(wParam);
+                        else
+                        {
+                            _ = ConsumeSwitchLocationIfNeeded();
+                            MouseEvent(hookCallbackMouseData, 0, 0);
+                            DragDrop.DragDropStep01(wParam);
+                            DragDrop.DragDropStep09(wParam);
+                        }
                     }
 
                     if (local)

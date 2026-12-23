@@ -13,19 +13,83 @@ namespace MouseWithoutBorders
 {
     internal sealed partial class FormDot : System.Windows.Forms.Form
     {
+        private const int DotSize = 16;
         private int left;
         private int top;
+        private IntPtr transparentCursorHandle;
 
         internal FormDot()
         {
             InitializeComponent();
-            Cursor = CreateDotCursor();
+            Cursor = CreateTransparentCursor();
         }
 
-        public void SetPosition(int left, int top)
+        protected override bool ShowWithoutActivation => true;
+
+        protected override CreateParams CreateParams
         {
-            this.left = left - 2;
-            this.top = top - 2;
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_TOPMOST;
+                return cp;
+            }
+        }
+
+        public void ShowAt(int centerX, int centerY)
+        {
+            this.left = centerX - (DotSize / 2);
+            this.top = centerY - (DotSize / 2);
+            if (!Visible)
+            {
+                Show();
+            }
+
+            MoveMe();
+        }
+
+        public void HideDot()
+        {
+            if (Visible)
+            {
+                Hide();
+            }
+
+            if (IsHandleCreated)
+            {
+                _ = NativeMethods.ShowWindow(Handle, NativeMethods.SW_HIDE);
+            }
+        }
+
+        private void DisposeCustomCursor()
+        {
+            if (transparentCursorHandle != IntPtr.Zero)
+            {
+                _ = NativeMethods.DestroyCursor(transparentCursorHandle);
+                transparentCursorHandle = IntPtr.Zero;
+            }
+        }
+
+        private Cursor CreateTransparentCursor()
+        {
+            const int cursorSize = 32;
+            const int maskBytes = cursorSize * cursorSize / 8;
+            byte[] andMask = new byte[maskBytes];
+            Array.Fill(andMask, (byte)0xFF);
+            byte[] xorMask = new byte[maskBytes];
+
+            transparentCursorHandle = NativeMethods.CreateCursor(
+                NativeMethods.GetModuleHandle(null),
+                0,
+                0,
+                cursorSize,
+                cursorSize,
+                andMask,
+                xorMask);
+
+            return transparentCursorHandle != IntPtr.Zero
+                ? new Cursor(transparentCursorHandle)
+                : CreateDotCursor();
         }
 
         private Cursor CreateCursor(Bitmap bmp, int xHotSpot, int yHotSpot)
@@ -65,10 +129,24 @@ namespace MouseWithoutBorders
 
         private void MoveMe()
         {
-            Left = left;
-            Top = top;
-            Width = 4;
-            Height = 4;
+            if (IsHandleCreated)
+            {
+                _ = NativeMethods.SetWindowPos(
+                    Handle,
+                    NativeMethods.HWND_TOPMOST,
+                    left,
+                    top,
+                    DotSize,
+                    DotSize,
+                    NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+            }
+            else
+            {
+                Left = left;
+                Top = top;
+                Width = DotSize;
+                Height = DotSize;
+            }
         }
 
         private void FormDot_Click(object sender, EventArgs e)
@@ -79,7 +157,10 @@ namespace MouseWithoutBorders
 
         private void FormDot_VisibleChanged(object sender, EventArgs e)
         {
-            MoveMe();
+            if (Visible)
+            {
+                MoveMe();
+            }
         }
     }
 }

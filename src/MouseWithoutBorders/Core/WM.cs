@@ -44,6 +44,8 @@ internal partial class WM
     internal const int WM_SYSKEYDOWN = 0x104;
     internal const int WM_SYSKEYUP = 0x105;
 
+    internal const int WM_INPUT = 0x00FF;
+
     [Flags]
     internal enum LLKHF
     {

@@ -1003,6 +1003,72 @@ namespace MouseWithoutBorders.Class
         [DllImport("Shcore.dll", SetLastError = true)]
         internal static extern int GetDpiForMonitor(IntPtr hMonitor, uint dpiType, out uint dpiX, out uint dpiY);
 
+        internal const uint RID_INPUT = 0x10000003;
+        internal const uint RIM_TYPEMOUSE = 0;
+        internal const uint RIDEV_REMOVE = 0x00000001;
+        internal const uint RIDEV_INPUTSINK = 0x00000100;
+        internal const ushort MOUSE_MOVE_ABSOLUTE = 0x0001;
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct RAWINPUTDEVICE
+        {
+            internal ushort usUsagePage;
+            internal ushort usUsage;
+            internal uint dwFlags;
+            internal IntPtr hwndTarget;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct RAWINPUTHEADER
+        {
+            internal uint dwType;
+            internal uint dwSize;
+            internal IntPtr hDevice;
+            internal IntPtr wParam;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        internal struct RAWMOUSE
+        {
+            [FieldOffset(0)]
+            internal ushort usFlags;
+
+            [FieldOffset(4)]
+            internal uint ulButtons;
+
+            [FieldOffset(4)]
+            internal ushort usButtonFlags;
+
+            [FieldOffset(6)]
+            internal ushort usButtonData;
+
+            [FieldOffset(8)]
+            internal uint ulRawButtons;
+
+            [FieldOffset(12)]
+            internal int lLastX;
+
+            [FieldOffset(16)]
+            internal int lLastY;
+
+            [FieldOffset(20)]
+            internal uint ulExtraInformation;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct RAWINPUT_MOUSE
+        {
+            internal RAWINPUTHEADER header;
+            internal RAWMOUSE mouse;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] pRawInputDevices, uint uiNumDevices, uint cbSize);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
+
         private static string GetDNSDomain()
         {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT)

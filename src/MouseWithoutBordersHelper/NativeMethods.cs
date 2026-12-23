@@ -69,6 +69,16 @@ namespace MouseWithoutBorders
         [DllImport("user32.dll")]
         internal static extern IntPtr CreateIconIndirect(ref IconInfo icon);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern IntPtr CreateCursor(IntPtr hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight, byte[] pvANDPlane, byte[] pvXORPlane);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool DestroyCursor(IntPtr hCursor);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        internal static extern IntPtr GetModuleHandle(string lpModuleName);
+
         [return: MarshalAs(UnmanagedType.Bool)]
         [DllImport("user32.dll", SetLastError = true)]
         internal static extern bool SetProcessDPIAware();
@@ -340,8 +350,15 @@ namespace MouseWithoutBorders
         internal const uint SWP_NOMOVE = 0x0002;
         internal const uint SWP_NOZORDER = 0x0004;
         internal const uint SWP_NOREDRAW = 0x0008;
+        internal const uint SWP_NOACTIVATE = 0x0010;
         internal const uint SWP_SHOWWINDOW = 0x0040;
         internal const uint SWP_HIDEWINDOW = 0x0080;
+
+        internal const int SW_HIDE = 0;
+
+        internal const int WS_EX_TOPMOST = 0x00000008;
+        internal const int WS_EX_TOOLWINDOW = 0x00000080;
+        internal const int WS_EX_NOACTIVATE = 0x08000000;
 
         internal const int UOI_FLAGS = 1;
         internal const int UOI_NAME = 2;

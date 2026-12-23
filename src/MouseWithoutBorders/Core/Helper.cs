@@ -37,6 +37,8 @@ internal static class Helper
 #pragma warning restore SA1307
     internal static long WndProcCounter;
 
+    internal static Point LastDotPosition { get; set; } = new(int.MinValue, int.MinValue);
+
     private static void WatchDogThread()
     {
         long oldCounter = WndProcCounter;
@@ -91,8 +93,8 @@ internal static class Helper
 
                 if (MachineStuff.NewDesMachineID != Common.MachineID && MachineStuff.NewDesMachineID != ID.ALL)
                 {
-                    Common.HideMouseCursor(false);
                     Helper.MainFormDotEx(true);
+                    Common.HideMouseCursor(false);
                 }
                 else
                 {
@@ -138,54 +140,23 @@ internal static class Helper
 
         if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
         {
-            int left = MachineStuff.PrimaryScreenBounds.Left + ((MachineStuff.PrimaryScreenBounds.Right - MachineStuff.PrimaryScreenBounds.Left) / 2) - 1;
-            int top = Setting.Values.HideMouse ? 3 : MachineStuff.PrimaryScreenBounds.Top + ((MachineStuff.PrimaryScreenBounds.Bottom - MachineStuff.PrimaryScreenBounds.Top) / 2);
+            Point cursorPos = default;
+            if (!NativeMethods.GetCursorPos(ref cursorPos))
+            {
+                cursorPos = Common.GetHiddenCursorPosition();
+            }
 
             Common.MainFormVisible = true;
 
-            if (Setting.Values.HideMouse && Setting.Values.StealFocusWhenSwitchingMachine && Helper.SendMessageToHelper(0x407, new IntPtr(left), new IntPtr(top), true) == 0)
+            if (Setting.Values.HideMouse)
             {
-                try
-                {
-                    /* When user just switches to the Logon desktop, user is actually on the "Windows Default Lock Screen" (LockApp).
-                     * If a click is sent to this during switch, it actually triggers a desktop switch on the local machine causing a reconnection affecting the machine switch.
-                     * We can detect and skip in this case.
-                     * */
-                    IntPtr foreGroundWindow = NativeMethods.GetForegroundWindow();
-                    string foreGroundWindowText = Common.GetText(foreGroundWindow);
-
-                    bool mouseClick = true;
-
-                    if (foreGroundWindowText.Equals("Windows Default Lock Screen", StringComparison.OrdinalIgnoreCase))
-                    {
-                        mouseClick = false;
-                    }
-
-                    // Window title may be localized, check process name:
-                    if (mouseClick)
-                    {
-                        _ = NativeMethods.GetWindowThreadProcessId(foreGroundWindow, out uint pid);
-
-                        if (pid > 0)
-                        {
-                            string foreGroundWindowProcess = Process.GetProcessById((int)pid)?.ProcessName;
-
-                            if (foreGroundWindowProcess.Equals("LockApp", StringComparison.OrdinalIgnoreCase))
-                            {
-                                mouseClick = false;
-                            }
-                        }
-                    }
-
-                    if (mouseClick)
-                    {
-                        InputSimulation.MouseClickDotForm(left + 1, top + 1);
-                    }
-                }
-                catch (Exception e)
-                {
-                    Logger.Log(e);
-                }
+                LastDotPosition = cursorPos;
+                _ = Helper.SendMessageToHelper(0x407, new IntPtr(cursorPos.X), new IntPtr(cursorPos.Y), true);
+            }
+            else
+            {
+                LastDotPosition = new Point(int.MinValue, int.MinValue);
+                _ = Helper.SendMessageToHelper(0x408, IntPtr.Zero, IntPtr.Zero, false);
             }
         }
 
@@ -199,8 +170,9 @@ internal static class Helper
         Common.DoSomethingInUIThread(
             () =>
         {
-            Common.MainForm.Left = MachineStuff.PrimaryScreenBounds.Left + ((MachineStuff.PrimaryScreenBounds.Right - MachineStuff.PrimaryScreenBounds.Left) / 2) - 2;
-            Common.MainForm.Top = Setting.Values.HideMouse ? 3 : MachineStuff.PrimaryScreenBounds.Top + ((MachineStuff.PrimaryScreenBounds.Bottom - MachineStuff.PrimaryScreenBounds.Top) / 2) - 1;
+            Point hiddenPos = Common.GetHiddenCursorPosition();
+            Common.MainForm.Left = hiddenPos.X - 2;
+            Common.MainForm.Top = hiddenPos.Y - 1;
             Common.MainForm.Width = 3;
             Common.MainForm.Height = 3;
             Common.MainForm.Opacity = 0.11D;
@@ -229,10 +201,12 @@ internal static class Helper
         Common.DoSomethingInUIThread(
             () =>
             {
+                LastDotPosition = new Point(int.MinValue, int.MinValue);
                 _ = Helper.SendMessageToHelper(0x408, IntPtr.Zero, IntPtr.Zero, false);
 
-                Common.MainForm.Left = MachineStuff.PrimaryScreenBounds.Left + ((MachineStuff.PrimaryScreenBounds.Right - MachineStuff.PrimaryScreenBounds.Left) / 2) - 1;
-                Common.MainForm.Top = Setting.Values.HideMouse ? 3 : MachineStuff.PrimaryScreenBounds.Top + ((MachineStuff.PrimaryScreenBounds.Bottom - MachineStuff.PrimaryScreenBounds.Top) / 2);
+                Point hiddenPos = Common.GetHiddenCursorPosition();
+                Common.MainForm.Left = hiddenPos.X - 1;
+                Common.MainForm.Top = hiddenPos.Y;
                 Common.MainForm.Width = 1;
                 Common.MainForm.Height = 1;
                 Common.MainForm.Opacity = 0.15;
