@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -15,6 +16,7 @@ namespace MouseWithoutBorders
     public partial class SetupPage2b : SettingsFormPage
     {
         private readonly Timer _statusTimer;
+        private readonly HashSet<string> _initialConnectedPeers;
         private int _initialAuthFailureCount;
         private int _dotCount;
         private bool _transitioned;
@@ -24,9 +26,15 @@ namespace MouseWithoutBorders
             InitializeComponent();
             BackButtonVisible = true;
 
+            if (!Setting.Values.FirstRun)
+            {
+                EnterSettingsButton.OverlayText = "关闭向导";
+            }
+
             EnsureServerKeyReady();
             RefreshServerInfo();
 
+            _initialConnectedPeers = Common.GetConnectedPeerNames();
             _initialAuthFailureCount = SocketStuff.ServerAuthFailureCount;
             SocketStuff.ResetClientDiagnostics();
 
@@ -121,7 +129,7 @@ namespace MouseWithoutBorders
                 return;
             }
 
-            var connected = Common.GetAnyConnectedSocket();
+            var connected = Common.Sk != null ? FindNewlyConnectedPeer() : null;
             if (connected != null)
             {
                 NotifyPeerConnected(connected.MachineName);
@@ -130,6 +138,23 @@ namespace MouseWithoutBorders
 
             _dotCount = (_dotCount + 1) % 4;
             UpdateStatusText();
+        }
+
+        private TcpSk FindNewlyConnectedPeer()
+        {
+            var sk = Common.Sk;
+            if (sk == null)
+            {
+                return null;
+            }
+
+            lock (sk.TcpSocketsLock)
+            {
+                return sk.TcpSockets?.FirstOrDefault(item =>
+                    item.Status == SocketStatus.Connected &&
+                    !string.IsNullOrWhiteSpace(item.MachineName) &&
+                    !_initialConnectedPeers.Contains(item.MachineName.Trim()));
+            }
         }
 
         private void UpdateStatusText()
@@ -211,9 +236,19 @@ namespace MouseWithoutBorders
         {
             _transitioned = true;
             _statusTimer?.Stop();
+            bool wasFirstRun = Setting.Values.FirstRun;
             Setting.Values.FirstRun = false;
             MachineStuff.CloseSetupForm();
-            MachineStuff.ShowMachineMatrix();
+            if (!wasFirstRun && Common.MatrixForm != null && !Common.MatrixForm.IsDisposed)
+            {
+                Common.MatrixForm.WindowState = FormWindowState.Normal;
+                Common.MatrixForm.BringToFront();
+                Common.MatrixForm.Activate();
+            }
+            else
+            {
+                MachineStuff.ShowMachineMatrix();
+            }
         }
     }
 }

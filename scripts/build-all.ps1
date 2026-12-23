@@ -30,20 +30,29 @@ $projects = @(
 )
 
 $flavors = @(
-    @{ Name = "DWB-$versionTag-FrameworkDependent-win-x64"; SelfContained = "false" },
-    @{ Name = "DWB-$versionTag-SelfContained-win-x64";      SelfContained = "true"  }
+    @{ Name = "DWB-$versionTag-x64-lite"; SelfContained = "false" },
+    @{ Name = "DWB-$versionTag-x64-full"; SelfContained = "true"  }
 )
 
 if (-not (Test-Path $distRoot)) {
     New-Item -ItemType Directory -Path $distRoot -Force | Out-Null
 } else {
-    # Clean up legacy MouseWithoutBorders-* artifacts so dist/ stays clean
-    Get-ChildItem -Path $distRoot -Filter "MouseWithoutBorders-*" -Force -ErrorAction SilentlyContinue | ForEach-Object {
-        $itemPath = $_.FullName
-        try {
-            Remove-Item -Path $itemPath -Recurse -Force -ErrorAction Stop
-        } catch {
-            Write-Warning "无法删除旧目录/文件（可能被资源管理器或其它程序占用）：$itemPath"
+    # Clean up legacy long-named artifacts so dist/ stays clean
+    $legacyPatterns = @(
+        "MouseWithoutBorders-*",
+        "DWB-$versionTag-FrameworkDependent-win-x64*",
+        "DWB-$versionTag-SelfContained-win-x64*",
+        "DWB-$versionTag-x64-fd*",
+        "DWB-$versionTag-x64-sc*"
+    )
+    foreach ($pattern in $legacyPatterns) {
+        Get-ChildItem -Path $distRoot -Filter $pattern -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            $itemPath = $_.FullName
+            try {
+                Remove-Item -Path $itemPath -Recurse -Force -ErrorAction Stop
+            } catch {
+                Write-Warning "无法删除旧目录/文件（可能被资源管理器或其它程序占用）：$itemPath"
+            }
         }
     }
 }
@@ -82,6 +91,7 @@ foreach ($flavor in $flavors) {
     Copy-Item (Join-Path $repoRoot "UPSTREAM_COMMIT.txt") -Destination $outDir -Force
     Copy-Item (Join-Path $repoRoot "README.md") -Destination $outDir -Force
     Copy-Item (Join-Path $repoRoot "scripts\install-service.ps1") -Destination $outDir -Force
+    Copy-Item (Join-Path $repoRoot "scripts\uninstall.ps1") -Destination $outDir -Force
 
     if (-not $SkipZip) {
         $zipPath = Join-Path $distRoot "$($flavor.Name).zip"

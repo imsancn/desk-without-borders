@@ -52,6 +52,7 @@ namespace MouseWithoutBorders
             this.checkBoxShareClipboard = new System.Windows.Forms.CheckBox();
             this.checkBoxDisableCAD = new System.Windows.Forms.CheckBox();
             this.buttonOK = new System.Windows.Forms.Button();
+            this.buttonPairByIp = new System.Windows.Forms.Button();
             this.checkBoxReverseLookup = new System.Windows.Forms.CheckBox();
             this.checkBoxVKMap = new System.Windows.Forms.CheckBox();
             this.comboBoxScreenCapture = new System.Windows.Forms.ComboBox();
@@ -920,9 +921,21 @@ namespace MouseWithoutBorders
             this.labelSwitchBetweenMachine.TabIndex = 24;
             this.labelSwitchBetweenMachine.Text = "切换目标电脑，Ctrl+Alt+:";
             // 
+            // buttonPairByIp
+            // 
+            this.buttonPairByIp.Location = new System.Drawing.Point(9, 328);
+            this.buttonPairByIp.Name = "buttonPairByIp";
+            this.buttonPairByIp.Size = new System.Drawing.Size(128, 23);
+            this.buttonPairByIp.TabIndex = 23;
+            this.buttonPairByIp.Text = "通过 IP 配对(&P)...";
+            this.toolTip.SetToolTip(this.buttonPairByIp, "输入对方局域网 IP 地址发起主动配对，无需复制粘贴安全密钥。");
+            this.buttonPairByIp.UseVisualStyleBackColor = true;
+            this.buttonPairByIp.Click += new System.EventHandler(this.ButtonPairByIp_Click);
+            // 
             // tabPageMain
             // 
             this.tabPageMain.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(246)))), ((int)(((byte)(245)))), ((int)(((byte)(242)))));
+            this.tabPageMain.Controls.Add(this.buttonPairByIp);
             this.tabPageMain.Controls.Add(this.buttonCancel);
             this.tabPageMain.Controls.Add(this.groupBoxMachineMatrix);
             this.tabPageMain.Controls.Add(this.groupBoxKeySetup);
@@ -1168,6 +1181,7 @@ namespace MouseWithoutBorders
         private GroupBox groupBoxMachineMatrix;
         private CheckBox checkBoxTwoRow;
         private Button buttonOK;
+        private Button buttonPairByIp;
         private TabControl tabControlSetting;
         private ComboBox comboBoxEasyMouse;
         private Label LabelToggleEasyMouse;

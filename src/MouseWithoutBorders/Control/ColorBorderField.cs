@@ -15,6 +15,10 @@ namespace MouseWithoutBorders
         [Description("The text property of the field has changed")]
         public event EventHandler FieldTextChanged;
 
+        [Category("Key")]
+        [Description("A key is pressed while the inner text box has focus")]
+        public event KeyEventHandler FieldKeyDown;
+
         private int _borderSize;
 
         [Category("Appearance")]
@@ -69,6 +73,13 @@ namespace MouseWithoutBorders
             set => InnerField.MaxLength = value;
         }
 
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
+        public string PlaceholderText
+        {
+            get => InnerField.PlaceholderText;
+            set => InnerField.PlaceholderText = value;
+        }
+
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public override string Text
         {
@@ -82,6 +93,7 @@ namespace MouseWithoutBorders
             InnerField.GotFocus += InnerFieldGotFocus;
             InnerField.LostFocus += InnerFieldLostFocus;
             InnerField.TextChanged += InnerFieldTextChanged;
+            InnerField.KeyDown += InnerFieldKeyDown;
             UpdateBorderColor();
         }
 
@@ -110,6 +122,11 @@ namespace MouseWithoutBorders
         private void InnerFieldTextChanged(object sender, EventArgs e)
         {
             FieldTextChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void InnerFieldKeyDown(object sender, KeyEventArgs e)
+        {
+            FieldKeyDown?.Invoke(this, e);
         }
 
         private void UpdateFieldSize()

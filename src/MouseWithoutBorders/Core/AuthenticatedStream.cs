@@ -65,12 +65,23 @@ internal sealed class AuthenticatedStream : Stream
 
     internal static AuthenticatedStream Open(Socket socket, bool isClient, bool isClipboard)
     {
+        return Open(socket, isClient, isClipboard, ReadOnlyMemory<byte>.Empty);
+    }
+
+    internal static AuthenticatedStream Open(Socket socket, bool isClient, bool isClipboard, ReadOnlyMemory<byte> initialPeerBytes)
+    {
         ArgumentNullException.ThrowIfNull(socket);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var registration = deadline.Token.Register(static state => ((Socket)state).Dispose(), socket);
         try
         {
-            var channel = Open(new NetworkStream(socket, ownsSocket: true), isClient, isClipboard, Encryption.MyKey);
+            Stream transport = new NetworkStream(socket, ownsSocket: true);
+            if (!initialPeerBytes.IsEmpty)
+            {
+                transport = new PrefixedStream(transport, initialPeerBytes);
+            }
+
+            var channel = Open(transport, isClient, isClipboard, Encryption.MyKey);
             if (!registration.Unregister() || deadline.IsCancellationRequested)
             {
                 channel.Dispose();
@@ -315,6 +326,86 @@ internal sealed class AuthenticatedStream : Stream
                 reader.Dispose();
                 CryptographicOperations.ZeroMemory(plaintext);
             }
+        }
+
+        base.Dispose(disposing);
+    }
+}
+
+internal sealed class PrefixedStream : Stream
+{
+    private readonly Stream inner;
+    private ReadOnlyMemory<byte> prefix;
+
+    internal PrefixedStream(Stream inner, ReadOnlyMemory<byte> prefix)
+    {
+        ArgumentNullException.ThrowIfNull(inner);
+        this.inner = inner;
+        this.prefix = prefix;
+    }
+
+    public override bool CanRead => inner.CanRead;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => inner.CanWrite;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        ValidateBufferArguments(buffer, offset, count);
+        return Read(buffer.AsSpan(offset, count));
+    }
+
+    public override int Read(Span<byte> buffer)
+    {
+        if (buffer.IsEmpty)
+        {
+            return 0;
+        }
+
+        if (!prefix.IsEmpty)
+        {
+            int copyCount = Math.Min(prefix.Length, buffer.Length);
+            prefix.Span[..copyCount].CopyTo(buffer);
+            prefix = prefix[copyCount..];
+            return copyCount;
+        }
+
+        return inner.Read(buffer);
+    }
+
+    public override void Write(byte[] buffer, int offset, int count)
+    {
+        inner.Write(buffer, offset, count);
+    }
+
+    public override void Write(ReadOnlySpan<byte> buffer)
+    {
+        inner.Write(buffer);
+    }
+
+    public override void Flush()
+    {
+        inner.Flush();
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            inner.Dispose();
         }
 
         base.Dispose(disposing);

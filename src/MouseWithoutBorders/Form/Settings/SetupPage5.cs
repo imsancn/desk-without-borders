@@ -11,20 +11,27 @@ namespace MouseWithoutBorders
     public partial class SetupPage5 : SettingsFormPage
     {
         public SetupPage5()
-            : this(isServer: false, peerName: null)
+            : this(isServer: false, peerName: null, isIpPairing: false)
         {
         }
 
-        public SetupPage5(bool isServer, string peerName = null)
+        public SetupPage5(bool isServer, string peerName = null, bool isIpPairing = false)
         {
             InitializeComponent();
 
             string trimmedPeer = peerName?.Trim();
             if (!string.IsNullOrEmpty(trimmedPeer))
             {
-                label2.Text = isServer
-                    ? $"本机（服务端）已成功与客户端「{trimmedPeer}」建立加密连接。\r\n点击「完成」后将打开主设置界面，您可以在其中调整屏幕左右排列顺序。"
-                    : $"本机（客户端）已成功连接到服务端「{trimmedPeer}」。\r\n点击「完成」后将打开主设置界面，您可以在其中调整屏幕左右排列顺序。";
+                if (isIpPairing)
+                {
+                    label2.Text = $"本机已成功与「{trimmedPeer}」完成配对并建立加密连接。\r\n点击「完成」后将打开主设置界面，您可以在其中调整屏幕左右排列顺序。";
+                }
+                else
+                {
+                    label2.Text = isServer
+                        ? $"本机（服务端）已成功与客户端「{trimmedPeer}」建立加密连接。\r\n点击「完成」后将打开主设置界面，您可以在其中调整屏幕左右排列顺序。"
+                        : $"本机（客户端）已成功连接到服务端「{trimmedPeer}」。\r\n点击「完成」后将打开主设置界面，您可以在其中调整屏幕左右排列顺序。";
+                }
             }
             else
             {

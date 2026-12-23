@@ -68,19 +68,21 @@ namespace MouseWithoutBorders.Class
     internal class TcpSk : IDisposable
     {
         private readonly Socket connectionSocket;
+        private readonly ReadOnlyMemory<byte> initialPeerBytes;
         private int retired;
         private int disposed;
         private int opening;
         private SocketStatus status;
         private AuthenticatedStream messageStream;
 
-        public TcpSk(bool isClient, Socket s, SocketStatus status, string machineName, IPAddress address = null)
+        public TcpSk(bool isClient, Socket s, SocketStatus status, string machineName, IPAddress address = null, ReadOnlyMemory<byte> initialPeerBytes = default)
         {
             IsClient = isClient;
             connectionSocket = s;
             Status = status;
             MachineName = machineName;
             Address = address;
+            this.initialPeerBytes = initialPeerBytes;
             BirthTime = Common.GetTick();
         }
 
@@ -124,7 +126,7 @@ namespace MouseWithoutBorders.Class
             try
             {
                 ObjectDisposedException.ThrowIf(IsRetired, this);
-                candidate = AuthenticatedStream.Open(connectionSocket, IsClient, isClipboard: false);
+                candidate = AuthenticatedStream.Open(connectionSocket, IsClient, isClipboard: false, initialPeerBytes);
                 ObjectDisposedException.ThrowIf(IsRetired, this);
                 Volatile.Write(ref messageStream, candidate);
                 candidate = null;
@@ -223,6 +225,51 @@ namespace MouseWithoutBorders.Class
             return result;
         }
 
+        internal static IPAddress NormalizePeerAddress(IPAddress address)
+        {
+            return NormalizeAddress(address);
+        }
+
+        internal static bool IsLocalAddress(IPAddress address)
+        {
+            var normalized = NormalizeAddress(address);
+            if (normalized == null)
+            {
+                return false;
+            }
+
+            if (IPAddress.IsLoopback(normalized))
+            {
+                return true;
+            }
+
+            try
+            {
+                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    foreach (var uni in ni.GetIPProperties().UnicastAddresses)
+                    {
+                        var local = NormalizeAddress(uni.Address);
+                        if (local != null && local.Equals(normalized))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Log(e);
+            }
+
+            return false;
+        }
+
+        internal static void RecordPeerAddress(string machineName, IPAddress address)
+        {
+            RecordKnownPeerAddress(machineName, address);
+        }
+
         private static IPAddress NormalizeAddress(IPAddress address)
         {
             if (address == null)
@@ -239,6 +286,57 @@ namespace MouseWithoutBorders.Class
             if (!string.IsNullOrWhiteSpace(machineName) && normalized != null)
             {
                 KnownPeerAddresses[machineName.Trim()] = normalized;
+            }
+        }
+
+        internal static void UpsertName2IpMapping(string machineName, IPAddress ipAddress, bool saveImmediately = true)
+        {
+            var normalizedIp = NormalizeAddress(ipAddress);
+            if (normalizedIp == null || string.IsNullOrWhiteSpace(machineName) || Setting.Values.Name2IpIsGpoConfigured)
+            {
+                return;
+            }
+
+            string trimmedName = machineName.Trim();
+            string existing = Setting.Values.Name2IP ?? string.Empty;
+            var lines = existing
+                .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .Where(l => !string.IsNullOrEmpty(l))
+                .ToList();
+
+            string targetEntry = $"{trimmedName} {normalizedIp}";
+            bool found = false;
+            bool updatedList = false;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                var parts = lines[i].Split(BlankSeparator, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && parts[0].Equals(trimmedName, StringComparison.OrdinalIgnoreCase))
+                {
+                    found = true;
+                    if (!parts[1].Equals(normalizedIp.ToString(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        lines[i] = targetEntry;
+                        updatedList = true;
+                    }
+
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                lines.Add(targetEntry);
+                updatedList = true;
+            }
+
+            if (updatedList)
+            {
+                Setting.Values.Name2IP = string.Join(Separator[0], lines);
+                if (saveImmediately)
+                {
+                    Setting.Values.SaveSettings();
+                }
             }
         }
 
@@ -276,46 +374,7 @@ namespace MouseWithoutBorders.Class
                 }
             }
 
-            if (!Setting.Values.Name2IpIsGpoConfigured)
-            {
-                string existing = Setting.Values.Name2IP ?? string.Empty;
-                var lines = existing
-                    .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
-                    .Select(l => l.Trim())
-                    .Where(l => !string.IsNullOrEmpty(l))
-                    .ToList();
-
-                string targetEntry = $"{trimmedRemote} {normalizedIp}";
-                bool found = false;
-                bool updatedList = false;
-                for (int i = 0; i < lines.Count; i++)
-                {
-                    var parts = lines[i].Split(BlankSeparator, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length >= 2 && parts[0].Equals(trimmedRemote, StringComparison.OrdinalIgnoreCase))
-                    {
-                        found = true;
-                        if (!parts[1].Equals(normalizedIp.ToString(), StringComparison.OrdinalIgnoreCase))
-                        {
-                            lines[i] = targetEntry;
-                            updatedList = true;
-                        }
-
-                        break;
-                    }
-                }
-
-                if (!found)
-                {
-                    lines.Add(targetEntry);
-                    updatedList = true;
-                }
-
-                if (updatedList)
-                {
-                    Setting.Values.Name2IP = string.Join(Separator[0], lines);
-                    Setting.Values.SaveSettings();
-                }
-            }
+            UpsertName2IpMapping(trimmedRemote, normalizedIp, saveImmediately: true);
 
             MachineStuff.UpdateMachinePoolStringSetting();
         }
@@ -954,11 +1013,57 @@ namespace MouseWithoutBorders.Class
             return string.IsNullOrEmpty(name) ? stringIP : name;
         }
 
+        private static bool TryReadProtocolPrefix(Socket socket, byte[] prefix, int timeoutMs, CancellationToken lifetime)
+        {
+            if (socket == null || prefix == null || prefix.Length == 0)
+            {
+                return false;
+            }
+
+            using var registration = lifetime.Register(static state => ((Socket)state).Dispose(), socket);
+            try
+            {
+                socket.ReceiveTimeout = timeoutMs;
+                int totalRead = 0;
+                while (totalRead < prefix.Length)
+                {
+                    int read = socket.Receive(prefix, totalRead, prefix.Length - totalRead, SocketFlags.None);
+                    if (read <= 0)
+                    {
+                        socket.Dispose();
+                        return false;
+                    }
+
+                    totalRead += read;
+                }
+
+                socket.ReceiveTimeout = 0;
+                return !lifetime.IsCancellationRequested;
+            }
+            catch (Exception e) when (e is SocketException or ObjectDisposedException)
+            {
+                socket.Dispose();
+                return false;
+            }
+        }
+
         private void AddSocket(Socket s)
         {
+            byte[] prefix = new byte[4];
+            if (!TryReadProtocolPrefix(s, prefix, 10000, ConnectionLifetime))
+            {
+                return;
+            }
+
+            if (prefix.AsSpan().SequenceEqual(PairingProtocol.MagicBytes))
+            {
+                PairingManager.HandleIncomingPairingSocket(s, ConnectionLifetime);
+                return;
+            }
+
             string machineName = GetMachineNameFromSocket(s);
             Logger.Log($"New connection from client: [{Logger.MaskName(machineName)}].");
-            TcpSk tcp = AddTcpSocket(false, s, SocketStatus.Connecting, machineName);
+            TcpSk tcp = AddTcpSocket(false, s, SocketStatus.Connecting, machineName, initialPeerBytes: prefix);
             StartNewTcpServer(tcp, machineName);
         }
 
@@ -2172,10 +2277,10 @@ namespace MouseWithoutBorders.Class
             Logger.LogDebug("Clipboard data write completed: " + data.Length.ToString(CultureInfo.InvariantCulture));
         }
 
-        private TcpSk AddTcpSocket(bool isClient, Socket s, SocketStatus status, string machineName)
+        private TcpSk AddTcpSocket(bool isClient, Socket s, SocketStatus status, string machineName, ReadOnlyMemory<byte> initialPeerBytes = default)
         {
             Common.CloseAnUnusedSocket();
-            TcpSk tcp = new(isClient, s, status, machineName);
+            TcpSk tcp = new(isClient, s, status, machineName, address: null, initialPeerBytes: initialPeerBytes);
 
             lock (TcpSocketsLock)
             {

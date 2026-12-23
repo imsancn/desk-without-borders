@@ -601,6 +601,11 @@ namespace MouseWithoutBorders
             }
         }
 
+        private void MenuPairByIp_Click(object sender, EventArgs e)
+        {
+            PairingManager.ShowIpPairingDialog();
+        }
+
         private void MenuMachineMatrix_Click(object sender, EventArgs e)
         {
             MachineStuff.ShowMachineMatrix();

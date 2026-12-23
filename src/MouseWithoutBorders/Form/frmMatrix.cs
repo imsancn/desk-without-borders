@@ -220,6 +220,24 @@ namespace MouseWithoutBorders
             textBoxEnc.Text = Setting.Values.PairingKeyDisplayText;
         }
 
+        internal void RefreshFromSettings()
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            matrixOneRow = Setting.Values.MatrixOneRow;
+            textBoxMachineName2IP.Text = Setting.Values.Name2IP;
+            UpdateKeyTextBox();
+            LoadSettingsToUI();
+        }
+
+        private void ButtonPairByIp_Click(object sender, EventArgs e)
+        {
+            PairingManager.ShowIpPairingDialog();
+        }
+
         private void InitAll()
         {
             formOrgHeight = Height;
@@ -461,6 +479,8 @@ namespace MouseWithoutBorders
             {
                 Setting.Values.Changed = false;
                 matrixOneRow = Setting.Values.MatrixOneRow;
+                textBoxMachineName2IP.Text = Setting.Values.Name2IP;
+                UpdateKeyTextBox();
                 LoadSettingsToUI();
 
                 /*
@@ -1284,6 +1304,7 @@ namespace MouseWithoutBorders
                 checkBoxTwoRow.Top = groupBoxMachineMatrix.Height - (int)(checkBoxTwoRow.Height * 1.4);
                 buttonOK.Top = groupBoxMachineMatrix.Bottom + (int)(buttonOK.Height * 0.3);
                 buttonCancel.Top = groupBoxMachineMatrix.Bottom + (int)(buttonCancel.Height * 0.3);
+                buttonPairByIp.Top = buttonOK.Top;
                 groupBoxShortcuts.Height = ClientSize.Height - groupBoxOtherOptions.Bottom - 40;
                 groupBoxDNS.Height = ClientSize.Height - pictureBoxMouseWithoutBorders.Height - textBoxDNS.Height - 70;
             }
@@ -1318,8 +1339,7 @@ namespace MouseWithoutBorders
         private void LinkLabelReConfigure_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
             string message = "警告：此操作将清空计算机矩阵，并重新运行首次安装配置向导。\r\n";
-            message += "请在需要互联的电脑上分别执行此向导：第一台电脑请选择「作为服务端（第一台主机）」，其余电脑请选择「作为客户端（连接已有主机）」，\r\n";
-            message += "然后按提示完成配对。\r\n\r\n";
+            message += "请在需要互联的电脑上分别打开向导：第一台或任意一台电脑都可直接输入对方局域网 IP 发起配对并确认，也可选择手动密钥配对。\r\n\r\n";
             message += "确定要继续吗？";
 
             if (MessageBox.Show(message, "DWB", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == System.Windows.Forms.DialogResult.Yes)
@@ -1339,7 +1359,7 @@ namespace MouseWithoutBorders
                 }
 
                 Setting.Values.SaveSettings();
-                MachineStuff.ShowSetupForm(true);
+                MachineStuff.ShowSetupForm(reopenSockets: true, clearMatrix: true);
             }
         }
 

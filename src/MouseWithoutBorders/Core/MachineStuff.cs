@@ -793,7 +793,7 @@ internal static class MachineStuff
         set => MachineStuff.settings = value;
     }
 
-    internal static void ShowSetupForm(bool reopenSockets = false)
+    internal static void ShowSetupForm(bool reopenSockets = false, bool clearMatrix = true)
     {
         Logger.LogDebug("========== BEGIN THE SETUP EXPERIENCE ==========", true);
         if (string.IsNullOrWhiteSpace(Encryption.MyKey) || !Encryption.IsKeyValid(Encryption.MyKey, out _))
@@ -820,6 +820,11 @@ internal static class MachineStuff
 
         if (settings == null || settings.IsDisposed)
         {
+            if (clearMatrix)
+            {
+                ClearComputerMatrix();
+            }
+
             settings = new SettingsForm();
             settings.Show();
             settings.BringToFront();

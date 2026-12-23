@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
@@ -1137,6 +1138,55 @@ internal static class Common
         }
 
         return null;
+    }
+
+    internal static TcpSk GetConnectedSocketByName(string machineName)
+    {
+        if (string.IsNullOrWhiteSpace(machineName))
+        {
+            return null;
+        }
+
+        string target = machineName.Trim();
+        SocketStuff sk = Common.Sk;
+
+        if (sk != null)
+        {
+            lock (sk.TcpSocketsLock)
+            {
+                return sk.TcpSockets?.FirstOrDefault(item =>
+                    item.Status == SocketStatus.Connected &&
+                    !string.IsNullOrWhiteSpace(item.MachineName) &&
+                    item.MachineName.Trim().Equals(target, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        return null;
+    }
+
+    internal static HashSet<string> GetConnectedPeerNames()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        SocketStuff sk = Common.Sk;
+
+        if (sk != null)
+        {
+            lock (sk.TcpSocketsLock)
+            {
+                if (sk.TcpSockets != null)
+                {
+                    foreach (var item in sk.TcpSockets)
+                    {
+                        if (item.Status == SocketStatus.Connected && !string.IsNullOrWhiteSpace(item.MachineName))
+                        {
+                            _ = names.Add(item.MachineName.Trim());
+                        }
+                    }
+                }
+            }
+        }
+
+        return names;
     }
 
     internal static bool AtLeastOneSocketEstablished()

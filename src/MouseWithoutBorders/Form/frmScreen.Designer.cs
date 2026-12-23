@@ -49,6 +49,7 @@
             this.menuWindowsPhoneInformation = new System.Windows.Forms.ToolStripMenuItem();
             this.menuReinstallKeyboardAndMouseHook = new System.Windows.Forms.ToolStripMenuItem();
             this.menuRestartAsAdmin = new System.Windows.Forms.ToolStripMenuItem();
+            this.menuPairByIp = new System.Windows.Forms.ToolStripMenuItem();
             this.menuMachineMatrix = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripMenuItem2 = new System.Windows.Forms.ToolStripSeparator();
             this.MenuAllPC = new System.Windows.Forms.ToolStripMenuItem();
@@ -75,6 +76,7 @@
             this.menuWindowsPhone,
             this.menuReinstallKeyboardAndMouseHook,
             this.menuRestartAsAdmin,
+            this.menuPairByIp,
             this.menuMachineMatrix,
             this.toolStripMenuItem2,
             this.MenuAllPC,
@@ -191,6 +193,15 @@
             this.menuRestartAsAdmin.ToolTipText = "以管理员权限重新启动，解决游戏、任务管理器等高权限窗口无法点击操作的问题。";
             this.menuRestartAsAdmin.Click += new System.EventHandler(this.MenuRestartAsAdmin_Click);
             // 
+            // menuPairByIp
+            // 
+            this.menuPairByIp.ForeColor = System.Drawing.Color.Black;
+            this.menuPairByIp.Name = "menuPairByIp";
+            this.menuPairByIp.Size = new System.Drawing.Size(196, 22);
+            this.menuPairByIp.Text = "通过 IP 配对电脑(&P)...";
+            this.menuPairByIp.ToolTipText = "输入另一台电脑的局域网 IP 地址主动发起配对，双方核对验证码确认。";
+            this.menuPairByIp.Click += new System.EventHandler(this.MenuPairByIp_Click);
+            // 
             // menuMachineMatrix
             // 
             this.menuMachineMatrix.Font = new System.Drawing.Font(System.Windows.Forms.Control.DefaultFont.Name, System.Windows.Forms.Control.DefaultFont.Size, System.Drawing.FontStyle.Bold);
@@ -287,6 +298,7 @@
         private System.Windows.Forms.ToolStripMenuItem menuExit;
         private System.Windows.Forms.ToolStripSeparator toolStripMenuItem1;
         private System.Windows.Forms.ToolStripMenuItem menuRestartAsAdmin;
+        private System.Windows.Forms.ToolStripMenuItem menuPairByIp;
         private System.Windows.Forms.ToolStripMenuItem menuMachineMatrix;
         private System.Windows.Forms.ToolStripSeparator toolStripMenuItem2;
         private System.Windows.Forms.ToolStripMenuItem dUCTDOToolStripMenuItem;

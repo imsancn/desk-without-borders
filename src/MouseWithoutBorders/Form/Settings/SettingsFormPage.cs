@@ -24,6 +24,10 @@ namespace MouseWithoutBorders
         public SettingsFormPage()
         {
             InitializeComponent();
+            if (!Setting.Values.FirstRun)
+            {
+                buttonSkip.Visible = false;
+            }
         }
 
         public virtual void OnPageClosing()

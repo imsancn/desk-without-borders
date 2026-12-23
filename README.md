@@ -1,10 +1,10 @@
-# DWB (Desk without Borders) v1.0.0
+# DWB (Desk without Borders) v1.1.0
 
 基于微软开源仓库 [`microsoft/PowerToys`](https://github.com/microsoft/PowerToys) `main` 分支最新源码（提交 `9c158304dc9e30ab2cc28c7e3c86a089a8db6fd2`，`2026-12-23`）剥离 PowerToys 运行时与 C++/WinRT 依赖后独立演进与编译，保留经典设置窗口与首次配对向导，并提供完整简体中文界面。
 
 - 作者 / 维护者：[`imsancn`](https://github.com/imsancn)
 - 项目仓库：[`imsancn/desk-without-borders`](https://github.com/imsancn/desk-without-borders)
-- 当前版本：`v1.0.0`
+- 当前版本：`v1.1.0`
 - 开源协议：MIT（见 `LICENSE`）
 - 目标平台：Windows 10 / 11（64 位 `win-x64`）
 - 工具链：`.NET 11 SDK`（`11.0.101`）
@@ -17,11 +17,19 @@
 
 - **独立轻量化**：脱离 PowerToys 与 C++/WinRT 运行时，提供框架依赖版与自包含零依赖版两种发布包。
 - **完整简体中文**：主窗口、配置向导、关于页及系统托盘菜单均已完成简体中文化。
-- **角色化配对向导**：区分服务端与客户端引导流程——服务端展示可复制密钥、本机名、局域网 IPv4 及实时连接状态；客户端支持粘贴密钥、直接填写 IPv4/IPv6、实时校验与失败返回重试。
+- **IP 主动配对与验证码确认**：无需再复制粘贴 16 位密钥——只需在一台电脑输入另一台电脑的局域网 IP（或电脑名）即可发起配对，双方屏幕显示相同的 6 位验证码（ECDH P-256 + HKDF + AES-256-GCM 加密通道），点击确认后自动完成密钥同步与 IP 映射；同时保留手动密钥配对作为备用与兼容模式。
 - **配置可靠性与诊断增强**：原子化配置持久化、自动写入 IP 映射，并提供更明确的密钥校验与连接故障提示。
 - **平滑迁移**：从旧版独立构建升级到 DWB 时，自动迁移 `%LOCALAPPDATA%\MouseWithoutBorders\settings.json` 至 `%LOCALAPPDATA%\DWB\settings.json`。
 - **跨屏光标边缘停留（Raw Input）**：通过 Windows Raw Input 捕获物理鼠标相对位移，鼠标跨屏切换到其他电脑时自然停留在离开屏幕的边缘位置，切回本机时衔接更顺滑。
 - **高权限应用兼容（UIPI）**：支持托盘一键 **以管理员身份重启** 及设置中 **以管理员身份运行**，解决客户端管理员权限应用或游戏内鼠标只能移动无法点击的问题。
+
+---
+
+## v1.1.0 版本更新说明
+
+- **IP 主动配对与 6 位验证码确认**：复用现有 `15101` 端口，基于 `ECDH P-256 + HKDF-SHA256 + AES-256-GCM` 临时加密通道，双方核对 6 位验证码并点击确认后自动同步加密密钥、IP 映射与计算机矩阵。
+- **复用配置向导**：设置窗口「通过 IP 配对...」与系统托盘「通过 IP 配对电脑...」直接复用配置向导且保留现有已配对电脑与连接，同时保留手动密钥配对作为备用模式。
+- **发布包命名简化与卸载清理脚本**：打包命名简化为 `DWB-v1.1.0-x64-lite.zip` / `DWB-v1.1.0-x64-full.zip`，并随包提供 `uninstall.ps1` 一键卸载与旧版残留清理脚本。
 
 ---
 
@@ -31,7 +39,7 @@
 - **可执行文件与服务重命名**：主程序、辅助进程、可选服务分别更名为 `DWB.exe`、`DWBHelper.exe`、`DWBService.exe`，Windows 服务名更名为 `DWB.Service`。
 - **配置与日志路径升级**：配置与日志目录迁至 `%LOCALAPPDATA%\DWB\`（跨屏桌面文件默认保存至 `桌面\DWB\`）；首次启动会自动从旧版 `%LOCALAPPDATA%\MouseWithoutBorders\settings.json` 执行一次性迁移并保留原文件备份。
 - **跨屏切换体验优化**：改用 Windows Raw Input 保持光标停留在离开屏幕的边缘位置。
-- **版本化打包命名**：发布目录与压缩包名称自动嵌入版本号（`DWB-v1.0.0-FrameworkDependent-win-x64.zip` / `DWB-v1.0.0-SelfContained-win-x64.zip`）。
+- **版本化打包命名**：发布目录与压缩包名称采用简明版本号命名（`DWB-v1.0.0-x64-lite.zip` = 精简版，需 .NET 运行库；`DWB-v1.0.0-x64-full.zip` = 完整版，自带运行库、解压即用）。
 
 ---
 
@@ -39,8 +47,8 @@
 
 | 版本目录 / 压缩包 | 目标机前置要求 | 特点 |
 | :--- | :--- | :--- |
-| `DWB-v1.0.0-FrameworkDependent-win-x64`（`.zip`：`DWB-v1.0.0-FrameworkDependent-win-x64.zip`） | 需安装 **.NET 11 Desktop Runtime (x64)** | 体积小巧，适合多台电脑已装运行库时使用 |
-| `DWB-v1.0.0-SelfContained-win-x64`（`.zip`：`DWB-v1.0.0-SelfContained-win-x64.zip`） | **零依赖** | 自带运行时，解压即用，适合拷贝到新电脑绿色运行 |
+| `DWB-v1.1.0-x64-lite`（`.zip`：`DWB-v1.1.0-x64-lite.zip`，精简版） | 需安装 **.NET 11 Desktop Runtime (x64)** | 体积小巧，适合多台电脑已装运行库时使用 |
+| `DWB-v1.1.0-x64-full`（`.zip`：`DWB-v1.1.0-x64-full.zip`，完整版） | **零依赖** | 自带运行库，解压即用，适合拷贝到新电脑绿色运行 |
 
 两个版本都包含以下 3 个可执行文件（共享同一目录，功能与性能完全一致）：
 - `DWB.exe`：主程序（系统托盘、设置窗口、配置向导、键鼠控制与网络通信）
@@ -63,16 +71,16 @@
 
 > **运行目录提示**：请将发布包解压/复制到普通用户目录（如 `D:\Tools\DWB\` 或桌面）后运行；不要直接放在带有 Windows `Low Mandatory Level`（低完整性标签）的目录中运行，否则系统会限制程序写入 `%LOCALAPPDATA%` 配置文件与启动 Helper 进程。
 
-### 1. 服务端（主机端）设置（第一台电脑）
-1. 双击运行 `DWB.exe`。
-2. 首次启动会自动弹出配置向导，选择服务端流程（**作为服务端（第一台主机）**）。
-3. 向导会显示可复制的 **安全密钥**、**本机电脑名称**、**局域网 IPv4 地址** 及实时监听/连接状态，保持此窗口打开（也可点击稍后配对进入主界面）。
+### 1. 推荐方式：通过 IP 主动配对（无需复制密钥）
+1. 在**两台电脑**上都双击运行 `DWB.exe`（防火墙放行后程序会自动监听端口 `15101`）。
+2. 在**任意一台电脑**的配置向导首页（或之后通过托盘右键菜单 **通过 IP 配对电脑...** / 设置窗口 **通过 IP 配对...**）输入另一台电脑的局域网 IPv4 地址（向导首页已直接展示本机 IP 并支持一键复制），点击 **发起配对请求**。
+3. 双方屏幕会同时弹出相同的 **6 位数字验证码**（基于 ECDH P-256 + AES-256-GCM 临时加密通道，复用现有 `15101` 端口，无需额外开端口）。
+4. 核对验证码一致后，在接收方点击 **同意配对**，程序会自动完成加密密钥同步、IP 映射写入与计算机矩阵合并，并自动建立连接。
 
-### 2. 客户端（副机端）设置（第二台及更多电脑，最多 4 台）
-1. 在副机运行 `DWB.exe`。
-2. 在向导中选择客户端流程（**作为客户端**）。
-3. 粘贴或输入主机显示的 **安全密钥**（忽略空格）与 **对方电脑名称**（或直接填写对方 **IPv4/IPv6 地址**），点击 **连接**。
-4. 若校验或连接失败，向导会提示具体原因并保留已输入内容，支持返回重试；连接成功后依次点击 **下一步** → **完成**。
+### 2. 备用方式：手动安全密钥配对
+若需要与其他兼容版本的 PowerToys / DWB 配对，也可在配置向导首页底部选择：
+- **显示本机密钥**：展示可复制的安全密钥、本机电脑名称与局域网 IP，等待对方连接。
+- **输入密钥连接**：粘贴对方安全密钥并填写电脑名称或局域网 IP，点击 **连接服务端**。
 
 ### 3. 调整计算机矩阵布局
 1. 右键点击右下角系统托盘中的 DWB 图标，选择 **设置**（或左键单击托盘图标）。
@@ -107,6 +115,31 @@
   - 可在托盘菜单点击 **以管理员身份重启**，或在设置中勾选 **以管理员身份运行** 后重启生效。
 - **锁屏界面 / UAC 弹窗无法控制**（可选）：
   - 以管理员身份运行 PowerShell，在程序目录执行 `.\install-service.ps1 -Install` 注册 `DWB.Service`（卸载用 `-Uninstall`）。
+
+---
+
+## 卸载与清理历史版本 / 缓存
+
+发布包已自带 `uninstall.ps1`（仓库路径 `scripts\uninstall.ps1`），可用于卸载 DWB、清理历史 `Mouse without Borders` 版本残留及日志/临时/截图缓存：
+
+```powershell
+# 1. 仅预览将要清理的内容（不执行删除）
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -DryRun
+
+# 2. 仅清理历史版本（MouseWithoutBorders / 旧版缓存与服务），保留当前 DWB
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -LegacyOnly
+
+# 3. 清理历史版本、日志与缓存，但保留当前 DWB 配置文件 (settings.json)
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -KeepSettings
+
+# 4. 完整清理（含当前 DWB 配置、日志、缓存、服务与启动项）
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
+
+# 5. 完整清理并同时删除当前程序目录自身（仅在发布目录生效）
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -RemoveAppDir
+```
+
+> 提示：若需要同时卸载 Windows 服务（`DWB.Service` / 旧版服务）或清理 `HKLM`、`Program Files`、Windows 事件日志源等系统级残留，请以 **管理员身份** 运行 PowerShell。若检测到旧版 Microsoft Garage `Mouse without Borders` MSI 安装，脚本会给出对应的卸载命令提示。
 
 ---
 
