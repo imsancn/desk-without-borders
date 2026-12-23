@@ -106,7 +106,7 @@ namespace MouseWithoutBorders
                 else
                 {
                     _ = MessageBox.Show(
-                        "Unable to connect to Mouse Without Borders process, clipboard sharing is no longer working.\r\nSee EventLog for more information.",
+                        "Unable to connect to DWB process, clipboard sharing is no longer working.\r\nSee EventLog for more information.",
                         Text,
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error);

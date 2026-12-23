@@ -1542,7 +1542,7 @@ namespace MouseWithoutBorders.Class
         {
             if (isClient && !ConnectionLifetime.IsCancellationRequested && Interlocked.Exchange(ref protocolWarningShown, 1) == 0)
             {
-                const string notice = "请将两台电脑的无界鼠标更新到相同版本（可保留现有配对密钥）。";
+                const string notice = "请将两台电脑的 DWB 更新到相同版本（可保留现有配对密钥）。";
                 Logger.Log(notice);
                 Common.ShowToolTip(notice, 10000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
             }
@@ -2365,7 +2365,7 @@ namespace MouseWithoutBorders.Class
                     }
 
                     _ = Launch.CreateLowIntegrityProcess(
-                        "\"" + Path.GetDirectoryName(Application.ExecutablePath) + "\\MouseWithoutBordersHelper.exe\"",
+                        "\"" + Path.GetDirectoryName(Application.ExecutablePath) + "\\" + Helper.HelperProcessName + ".exe\"",
                         "InternalError" + " \"" + msg + "\"",
                         0,
                         false,

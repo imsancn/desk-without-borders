@@ -125,10 +125,10 @@ namespace MouseWithoutBorders
             string privilegeSuffix = Program.IsRunningAsSystem()
                 ? " [系统服务]"
                 : Program.IsRunningAsAdministrator() ? " [管理员]" : string.Empty;
-            Text = "无界鼠标 (Mouse without Borders) " + Application.ProductVersion + " - 设置" + privilegeSuffix;
+            Text = "DWB (Desk without Borders) v" + Application.ProductVersion + " - 设置" + privilegeSuffix;
             UpdateElevationStatusUi();
-            toolTip.ToolTipTitle = "无界鼠标";
-            toolTipManual.ToolTipTitle = "无界鼠标";
+            toolTip.ToolTipTitle = "DWB";
+            toolTipManual.ToolTipTitle = "DWB";
             labelExitMM.Text = "退出程序 (已移除)，Ctrl+Alt+Shift+:";
             textBoxMachineName2IP.Text = Setting.Values.Name2IP;
         }
@@ -569,7 +569,7 @@ namespace MouseWithoutBorders
                     showInvalidKeyMessage = true;
 
                     Common.ShowToolTip(
-                        "安全密钥不匹配。\r\n请确认所有电脑输入了完全相同的密钥，\r\n并且运行的是同一版本的无界鼠标。\r\n" + keyNotMatchedMachines + "\r\n当前版本：" + FrmAbout.AssemblyVersion,
+                        "安全密钥不匹配。\r\n请确认所有电脑输入了完全相同的密钥，\r\n并且运行的是同一版本的 DWB。\r\n" + keyNotMatchedMachines + "\r\n当前版本：v" + Application.ProductVersion,
                         20000,
                         ToolTipIcon.Warning,
                         Setting.Values.ShowClipNetStatus);
@@ -1192,7 +1192,7 @@ namespace MouseWithoutBorders
             string message = "确定要生成新的安全密钥吗？\r\n" +
                 "（生成后需要在其他所有电脑上重新输入此密钥以恢复连接。）";
 
-            if (MessageBox.Show(message, "无界鼠标", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            if (MessageBox.Show(message, "DWB", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
             {
                 var key = Encryption.CreateRandomKey();
                 Setting.Values.PauseInstantSaving = true;
@@ -1261,7 +1261,7 @@ namespace MouseWithoutBorders
             {
                 if (MessageBox.Show(
                     "已开启「以管理员身份运行」。\r\n是否立即以管理员身份重新启动，使游戏、任务管理器等高权限窗口控制立即生效？",
-                    "无界鼠标",
+                    "DWB",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question) == DialogResult.Yes)
                 {
@@ -1322,7 +1322,7 @@ namespace MouseWithoutBorders
             message += "然后按提示完成配对。\r\n\r\n";
             message += "确定要继续吗？";
 
-            if (MessageBox.Show(message, "无界鼠标", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == System.Windows.Forms.DialogResult.Yes)
+            if (MessageBox.Show(message, "DWB", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == System.Windows.Forms.DialogResult.Yes)
             {
                 PowerToysTelemetry.Log.WriteEvent(new MouseWithoutBorders.Telemetry.MouseWithoutBordersOldUIReconfigureEvent());
                 ButtonCancel_Click(this, new EventArgs());

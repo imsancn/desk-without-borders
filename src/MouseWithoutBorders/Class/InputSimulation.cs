@@ -172,7 +172,7 @@ namespace MouseWithoutBorders.Class
                 LastUipiNotifyTickByProcess[targetName] = now;
                 Logger.Log($"UIPI blocked remote input to elevated window: {targetName} (PID={pid}).");
                 Common.ShowToolTip(
-                    $"目标窗口「{targetName}」正以管理员权限运行，当前普通权限无法点击或按键。\r\n请右键系统托盘中的无界鼠标图标，选择「以管理员身份重启」。",
+                    $"目标窗口「{targetName}」正以管理员权限运行，当前普通权限无法点击或按键。\r\n请右键系统托盘中的 DWB 图标，选择「以管理员身份重启」。",
                     12000,
                     ToolTipIcon.Warning,
                     showBalloonTip: true,
@@ -643,7 +643,7 @@ namespace MouseWithoutBorders.Class
                         if (ctrlDown && altDown)
                         {
                             ctrlDown = altDown = false;
-                            new ServiceController("MouseWithoutBordersSvc").Start(Args);
+                            new ServiceController("DWB.Service").Start(Args);
                         }
 
                         break;

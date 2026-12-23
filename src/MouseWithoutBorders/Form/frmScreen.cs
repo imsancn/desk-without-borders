@@ -1077,7 +1077,7 @@ namespace MouseWithoutBorders
             if (hdc != IntPtr.Zero)
             {
                 NativeMethods.RECT r;
-                string machineMatrix = "无界鼠标当前处于多播模式（键鼠操作将同步到所有电脑）：";
+                string machineMatrix = "DWB 当前处于多播模式（键鼠操作将同步到所有电脑）：";
                 r.Top = 0;
                 r.Left = Common.ScreenWidth / 5;
                 r.Right = Common.ScreenWidth - (Common.ScreenWidth / 5);
@@ -1251,7 +1251,7 @@ namespace MouseWithoutBorders
                     File.WriteAllText(logFile, log);
                     if (Common.RunOnLogonDesktop || Common.RunOnScrSaverDesktop)
                     {
-                        _ = MessageBox.Show("已生成诊断日志：" + logFile, "无界鼠标 (Mouse without Borders)");
+                        _ = MessageBox.Show("已生成诊断日志：" + logFile, "DWB (Desk without Borders)");
                     }
                     else
                     {

@@ -393,7 +393,7 @@ namespace MouseWithoutBorders
             this.checkBoxHideLogo.Size = new System.Drawing.Size(164, 17);
             this.checkBoxHideLogo.TabIndex = 167;
             this.checkBoxHideLogo.Text = "隐藏登录界面标识(&L)";
-            this.toolTip.SetToolTip(this.checkBoxHideLogo, "在登录桌面隐藏无界鼠标文字标识。");
+            this.toolTip.SetToolTip(this.checkBoxHideLogo, "在登录桌面隐藏 DWB 文字标识。");
             this.checkBoxHideLogo.UseVisualStyleBackColor = true;
             this.checkBoxHideLogo.CheckedChanged += new System.EventHandler(this.CheckBoxHideLogo_CheckedChanged);
             // 
@@ -1109,7 +1109,7 @@ namespace MouseWithoutBorders
             this.MaximizeBox = false;
             this.Name = "frmMatrix";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "无界鼠标 - 设置";
+            this.Text = "DWB - 设置";
             this.TopMost = true;
             this.FormClosed += new System.Windows.Forms.FormClosedEventHandler(this.FrmMatrix_FormClosed);
             this.Load += new System.EventHandler(this.FrmMatrix_Load);

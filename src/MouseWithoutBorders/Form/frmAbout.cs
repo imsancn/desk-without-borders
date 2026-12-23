@@ -24,12 +24,12 @@ namespace MouseWithoutBorders
         internal FrmAbout()
         {
             InitializeComponent();
-            Text = string.Format(CultureInfo.CurrentCulture, "关于 无界鼠标 ({0})", AssemblyTitle);
-            labelProductName.Text = string.Format(CultureInfo.CurrentCulture, "无界鼠标 (Mouse without Borders) {0}", AssemblyVersion);
-            labelCopyright.Text = "基于 Microsoft PowerToys main 独立编译 (MIT 开源协议)";
-            labelCompanyName.Text = "原作者: Truong Do (Đỗ Đức Trường) | 独立版维护: imsancn";
+            Text = string.Format(CultureInfo.CurrentCulture, "关于 DWB ({0})", AssemblyTitle);
+            labelProductName.Text = string.Format(CultureInfo.CurrentCulture, "DWB (Desk without Borders) v{0}", Application.ProductVersion);
+            labelCopyright.Text = "基于 Microsoft PowerToys Mouse without Borders 独立演进 (MIT 开源协议)";
+            labelCompanyName.Text = "原作者: Truong Do (Đỗ Đức Trường) | DWB 维护: imsancn";
 
-            textBoxContributors.Text = "* 独立简体中文版作者 / 维护者: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n";
+            textBoxContributors.Text = "* DWB (Desk without Borders) 作者 / 维护者: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n";
             textBoxContributors.Text += "* Microsoft Garage: Quinn Hawkins, Michael Low, Joe Coplen, Nino Yuniardi, Gwyneth Marshall, David Andrews, Karen Luecking";
             textBoxContributors.Text += "\r\n* Peter Hauge\t\t- Visual Studio";
             textBoxContributors.Text += "\r\n* Bruce Dawson\t\t- Windows Fundamentals";

@@ -140,7 +140,7 @@
             this.Padding = new System.Windows.Forms.Padding(9);
             this.ShowInTaskbar = false;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "关于无界鼠标";
+            this.Text = "关于 DWB";
             this.TopMost = true;
             this.FormClosed += new System.Windows.Forms.FormClosedEventHandler(this.FrmAbout_FormClosed);
             ((System.ComponentModel.ISupportInitialize)(this.logoPictureBox)).EndInit();

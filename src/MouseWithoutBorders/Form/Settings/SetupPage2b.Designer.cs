@@ -78,7 +78,7 @@ namespace MouseWithoutBorders
             this.label2.Name = "label2";
             this.label2.Size = new System.Drawing.Size(381, 44);
             this.label2.TabIndex = 3;
-            this.label2.Text = "本机作为服务端已准备就绪。请在另一台电脑打开无界鼠标并选择「作为客户端」，填入以下信息完成配对：";
+            this.label2.Text = "本机作为服务端已准备就绪。请在另一台电脑打开 DWB 并选择「作为客户端」，填入以下信息完成配对：";
             //
             // label6
             //

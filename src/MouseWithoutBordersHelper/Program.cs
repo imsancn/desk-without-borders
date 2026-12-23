@@ -57,15 +57,15 @@ namespace MouseWithoutBorders
 
                 if (command.Equals("SvcExec", StringComparison.OrdinalIgnoreCase))
                 {
-                    Process.Start(Path.GetDirectoryName(Application.ExecutablePath) + "\\MouseWithoutBorders.exe", "\"" + arg + "\"");
+                    Process.Start(Path.GetDirectoryName(Application.ExecutablePath) + "\\DWB.exe", "\"" + arg + "\"");
                 }
                 else if (command.Equals("install", StringComparison.OrdinalIgnoreCase))
                 {
-                    Process.Start(Path.GetDirectoryName(Application.ExecutablePath) + "\\MouseWithoutBorders.exe");
+                    Process.Start(Path.GetDirectoryName(Application.ExecutablePath) + "\\DWB.exe");
                 }
                 else if (command.Equals("help-ex", StringComparison.OrdinalIgnoreCase))
                 {
-                    Process.Start(@"http://www.aka.ms/mm");
+                    Process.Start(@"https://github.com/imsancn/desk-without-borders");
                 }
                 else if (command.Equals("InternalError", StringComparison.OrdinalIgnoreCase))
                 {
@@ -76,7 +76,7 @@ namespace MouseWithoutBorders
             }
 
             using var me = Process.GetCurrentProcess();
-            bool alreadyRunning = Process.GetProcessesByName("MouseWithoutBordersHelper")
+            bool alreadyRunning = Process.GetProcessesByName("DWBHelper")
                 .Any(p => p.Id != me.Id && p.SessionId == me.SessionId);
             if (alreadyRunning)
             {

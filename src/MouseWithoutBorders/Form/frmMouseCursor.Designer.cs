@@ -46,7 +46,7 @@
             this.ShowIcon = false;
             this.ShowInTaskbar = false;
             this.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
-            this.Text = "Mouse without Borders\'s mouse cursor";
+            this.Text = "DWB mouse cursor";
             this.TopMost = true;
             this.TransparencyKey = System.Drawing.Color.Teal;
             this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.FrmMouseCursor_FormClosing);

@@ -5,9 +5,9 @@
 
 $ErrorActionPreference = "Stop"
 
-$serviceName = "MouseWithoutBorders.Service"
-$displayName = "Mouse without Borders Standalone Service"
-$exePath = Join-Path $PSScriptRoot "MouseWithoutBordersService.exe"
+$serviceName = "DWB.Service"
+$displayName = "DWB (Desk without Borders) Service"
+$exePath = Join-Path $PSScriptRoot "DWBService.exe"
 
 if (-not ($Install -xor $Uninstall)) {
     Write-Host "用法："

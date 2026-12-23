@@ -54,7 +54,7 @@ namespace MouseWithoutBorders
         {
             if (MessageBox.Show(
                 "强烈建议先完成初始化设置！确定要跳过这些步骤吗？",
-                "无界鼠标",
+                "DWB",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) == DialogResult.Yes)

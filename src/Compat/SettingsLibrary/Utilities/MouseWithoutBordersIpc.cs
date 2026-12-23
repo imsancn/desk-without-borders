@@ -18,9 +18,9 @@ namespace Microsoft.PowerToys.Settings.UI.Library.Utilities
 {
     public static class MouseWithoutBordersIpc
     {
-        public const string SettingsSyncProtocol = "MouseWithoutBorders.Standalone.v2.SettingsSync";
-        public const string SettingsExecutableFileName = "MouseWithoutBorders.exe";
-        public const string MouseWithoutBordersExecutableFileName = "MouseWithoutBorders.exe";
+        public const string SettingsSyncProtocol = "DWB.Standalone.v2.SettingsSync";
+        public const string SettingsExecutableFileName = "DWB.exe";
+        public const string MouseWithoutBordersExecutableFileName = "DWB.exe";
         public const string PairingConfiguredIndicator = "********";
 
         public static string GetSettingsSyncPipeName(int sessionId)
@@ -69,7 +69,7 @@ namespace Microsoft.PowerToys.Settings.UI.Library.Utilities
             }
             while (Stopwatch.GetElapsedTime(started) < timeout);
 
-            throw new TimeoutException("Mouse Without Borders did not exit after the shutdown request.");
+            throw new TimeoutException("DWB did not exit after the shutdown request.");
         }
 
         public static void GrantCurrentProcessQueryAccess(SecurityIdentifier allowedUser)

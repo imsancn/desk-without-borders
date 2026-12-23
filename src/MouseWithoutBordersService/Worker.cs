@@ -20,7 +20,7 @@ namespace MouseWithoutBordersService
     {
         private readonly ILogger<Worker> _logger;
         private readonly Action<ILogger, string, Exception> _infoLogger;
-        private readonly string processName = "MouseWithoutBorders";
+        private readonly string processName = "DWB";
         private readonly IHostApplicationLifetime _lifetime;
 
         private string[] _cmdArgs;

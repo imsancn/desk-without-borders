@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <UseWindowsForms>true</UseWindowsForms>
-    <AssemblyName>MouseWithoutBorders.Compat</AssemblyName>
+    <AssemblyName>DWB.Compat</AssemblyName>
     <RootNamespace>MouseWithoutBorders.Compat</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

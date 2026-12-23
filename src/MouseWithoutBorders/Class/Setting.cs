@@ -85,20 +85,44 @@ namespace MouseWithoutBorders.Class
                         MouseWithoutBordersSettings settings = null;
                         string loadedJson = null;
 
-                        if (!_settingsUtils.SettingsExists("MouseWithoutBorders"))
+                        if (!_settingsUtils.SettingsExists(MouseWithoutBordersSettings.ModuleName))
                         {
-                            settings = new MouseWithoutBordersSettings();
-                            loadedJson = settings.ToSnapshotJson();
-                            if (!Common.RunOnLogonDesktop)
+                            if (!Common.RunOnLogonDesktop && _settingsUtils.SettingsExists("MouseWithoutBorders"))
                             {
-                                _settingsUtils.SaveSettings(loadedJson, MouseWithoutBordersSettings.ModuleName);
+                                try
+                                {
+                                    var legacyJson = _settingsUtils.ReadSettingsJson("MouseWithoutBorders");
+                                    var legacySettings = _settingsUtils.DeserializeSettings<MouseWithoutBordersSettings>(legacyJson);
+                                    if (legacySettings != null)
+                                    {
+                                        legacySettings.Name = MouseWithoutBordersSettings.ModuleName;
+                                        settings = legacySettings;
+                                        loadedJson = settings.ToSnapshotJson();
+                                        _settingsUtils.SaveSettings(loadedJson, MouseWithoutBordersSettings.ModuleName);
+                                        EventLogger.LogEvent("Migrated legacy settings from MouseWithoutBorders to DWB.");
+                                    }
+                                }
+                                catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+                                {
+                                    EventLogger.LogEvent($"Failed to migrate legacy settings from MouseWithoutBorders to DWB: {ex.Message}", System.Diagnostics.EventLogEntryType.Warning);
+                                }
+                            }
+
+                            if (settings == null)
+                            {
+                                settings = new MouseWithoutBordersSettings();
+                                loadedJson = settings.ToSnapshotJson();
+                                if (!Common.RunOnLogonDesktop)
+                                {
+                                    _settingsUtils.SaveSettings(loadedJson, MouseWithoutBordersSettings.ModuleName);
+                                }
                             }
                         }
                         else
                         {
                             try
                             {
-                                loadedJson = _settingsUtils.ReadSettingsJson("MouseWithoutBorders");
+                                loadedJson = _settingsUtils.ReadSettingsJson(MouseWithoutBordersSettings.ModuleName);
                                 settings = _settingsUtils.DeserializeSettings<MouseWithoutBordersSettings>(loadedJson);
                                 if (settings == null)
                                 {
@@ -112,7 +136,7 @@ namespace MouseWithoutBorders.Class
                                 {
                                     try
                                     {
-                                        string settingsPath = _settingsUtils.GetSettingsFilePath("MouseWithoutBorders");
+                                        string settingsPath = _settingsUtils.GetSettingsFilePath(MouseWithoutBordersSettings.ModuleName);
                                         string backupPath = settingsPath + ".corrupt." + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + ".bak";
                                         File.Copy(settingsPath, backupPath, overwrite: true);
                                     }
@@ -157,7 +181,7 @@ namespace MouseWithoutBorders.Class
                             }
                         }
 
-                        var rawJson = _settingsUtils.ReadSettingsJson("MouseWithoutBorders");
+                        var rawJson = _settingsUtils.ReadSettingsJson(MouseWithoutBordersSettings.ModuleName);
                         if (string.IsNullOrWhiteSpace(rawJson))
                         {
                             return;
@@ -355,7 +379,7 @@ namespace MouseWithoutBorders.Class
             // Perform initial load before attaching watcher to avoid startup self-reload races.
             UpdateSettingsFromJson();
 
-            _watcher = SettingsHelper.GetFileWatcher("MouseWithoutBorders", "settings.json", () =>
+            _watcher = SettingsHelper.GetFileWatcher(MouseWithoutBordersSettings.ModuleName, "settings.json", () =>
             {
                 try
                 {

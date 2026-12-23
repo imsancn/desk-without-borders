@@ -90,7 +90,7 @@ namespace MouseWithoutBorders
             this.label2.Name = "label2";
             this.label2.Size = new System.Drawing.Size(381, 68);
             this.label2.TabIndex = 22;
-            this.label2.Text = "您可以随时通过右下角系统托盘图标重新打开无界鼠标设置。";
+            this.label2.Text = "您可以随时通过右下角系统托盘图标重新打开 DWB 设置。";
             this.label2.TextAlign = System.Drawing.ContentAlignment.TopCenter;
             //
             // label3

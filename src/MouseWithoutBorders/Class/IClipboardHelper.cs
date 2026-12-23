@@ -258,9 +258,9 @@ namespace MouseWithoutBorders
     internal static class EventLogger
     {
 #if MM_HELPER
-        private const string EventSourceName = "MouseWithoutBordersHelper";
+        private const string EventSourceName = "DWBHelper";
 #else
-        private const string EventSourceName = "MouseWithoutBorders";
+        private const string EventSourceName = "DWB";
 #endif
 
         internal static void LogEvent(string message, EventLogEntryType logType = EventLogEntryType.Information)

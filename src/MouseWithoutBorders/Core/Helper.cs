@@ -29,8 +29,8 @@ namespace MouseWithoutBorders.Core;
 
 internal static class Helper
 {
-    internal const string HELPER_FORM_TEXT = "Mouse without Borders Helper";
-    internal const string HelperProcessName = "MouseWithoutBordersHelper";
+    internal const string HELPER_FORM_TEXT = "DWB Helper";
+    internal const string HelperProcessName = "DWBHelper";
 #pragma warning disable SA1307 // Accessible fields should begin with upper-case letter
     internal static bool signalHelperToExit;
     internal static bool signalWatchDogToExit;
@@ -298,7 +298,7 @@ internal static class Helper
             if (processes?.Length == 0)
             {
                 Logger.Log("Unable to start helper process.");
-                Common.ShowToolTip("无法启动无界鼠标辅助进程 (Helper)，剪贴板共享将无法正常工作。", 5000, ToolTipIcon.Error);
+                Common.ShowToolTip("无法启动 DWB 辅助进程 (DWBHelper)，剪贴板共享将无法正常工作。", 5000, ToolTipIcon.Error);
             }
             else
             {
@@ -315,7 +315,7 @@ internal static class Helper
             else
             {
                 Logger.Log("Invalid helper process found running.");
-                Common.ShowToolTip("未找到有效的无界鼠标辅助进程 (Helper)，剪贴板共享将无法正常工作。", 5000, ToolTipIcon.Error);
+                Common.ShowToolTip("未找到有效的 DWB 辅助进程 (DWBHelper)，剪贴板共享将无法正常工作。", 5000, ToolTipIcon.Error);
             }
         }
     }

@@ -934,7 +934,7 @@ internal static class Clipboard
                     {
                         success = Launch.ImpersonateLoggedOnUserAndDoSomething(() =>
                         {
-                            savingFolder = Environment.GetFolderPath(Environment.SpecialFolder.Desktop) + "\\MouseWithoutBorders\\";
+                            savingFolder = Environment.GetFolderPath(Environment.SpecialFolder.Desktop) + "\\DWB\\";
                             tempFile = savingFolder + Path.GetFileName(fileName);
 
                             if (!Directory.Exists(savingFolder))

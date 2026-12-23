@@ -84,7 +84,7 @@ namespace MouseWithoutBorders
             this.label2.Name = "label2";
             this.label2.Size = new System.Drawing.Size(381, 28);
             this.label2.TabIndex = 8;
-            this.label2.Text = "现在您可以开始体验无界鼠标的强大功能了。";
+            this.label2.Text = "现在您可以开始体验 DWB 的强大功能了。";
             this.label2.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
             //
             // label3

@@ -1,4 +1,5 @@
-param(
+﻿param(
+    [string]$Version,
     [switch]$SkipZip
 )
 
@@ -13,6 +14,15 @@ if ((Test-Path "$dotnetDir\dotnet.exe") -and ($env:PATH -notlike "*$dotnetDir*")
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $distRoot = Join-Path $repoRoot "dist"
 
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    [xml]$buildProps = Get-Content (Join-Path $repoRoot "Directory.Build.props")
+    $Version = $buildProps.Project.PropertyGroup.Version
+}
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    throw "未能从 Directory.Build.props 读取 <Version>，请通过 -Version 参数指定。"
+}
+$versionTag = "v$($Version.Trim().TrimStart('v', 'V'))"
+
 $projects = @(
     Join-Path $repoRoot "src\MouseWithoutBorders\MouseWithoutBorders.csproj"
     Join-Path $repoRoot "src\MouseWithoutBordersHelper\MouseWithoutBordersHelper.csproj"
@@ -20,13 +30,25 @@ $projects = @(
 )
 
 $flavors = @(
-    @{ Name = "MouseWithoutBorders-FrameworkDependent-win-x64"; SelfContained = "false" },
-    @{ Name = "MouseWithoutBorders-SelfContained-win-x64";      SelfContained = "true"  }
+    @{ Name = "DWB-$versionTag-FrameworkDependent-win-x64"; SelfContained = "false" },
+    @{ Name = "DWB-$versionTag-SelfContained-win-x64";      SelfContained = "true"  }
 )
 
 if (-not (Test-Path $distRoot)) {
     New-Item -ItemType Directory -Path $distRoot -Force | Out-Null
+} else {
+    # Clean up legacy MouseWithoutBorders-* artifacts so dist/ stays clean
+    Get-ChildItem -Path $distRoot -Filter "MouseWithoutBorders-*" -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        $itemPath = $_.FullName
+        try {
+            Remove-Item -Path $itemPath -Recurse -Force -ErrorAction Stop
+        } catch {
+            Write-Warning "无法删除旧目录/文件（可能被资源管理器或其它程序占用）：$itemPath"
+        }
+    }
 }
+
+Write-Host "Building DWB $versionTag ..." -ForegroundColor Green
 
 foreach ($flavor in $flavors) {
     $outDir = Join-Path $distRoot $flavor.Name

@@ -52,7 +52,7 @@ namespace MouseWithoutBorders.Class
 {
     internal static class Program
     {
-        private static readonly string ServiceName = "MouseWithoutBorders.Service";
+        private static readonly string ServiceName = "DWB.Service";
 
         private static readonly string ServiceModeArg = "UseService";
 
@@ -61,7 +61,7 @@ namespace MouseWithoutBorders.Class
         [STAThread]
         private static void Main()
         {
-            ManagedCommon.Logger.InitializeLogger("\\MouseWithoutBorders\\Logs");
+            ManagedCommon.Logger.InitializeLogger("\\DWB\\Logs");
             Logger.Log(Application.ProductName + " Started!");
 
             ETWTrace etwTrace = new ETWTrace();
@@ -460,7 +460,7 @@ namespace MouseWithoutBorders.Class
 
             public void Shutdown()
             {
-                Process[] ps = Process.GetProcessesByName("MouseWithoutBorders");
+                Process[] ps = Process.GetProcessesByName(Common.BinaryName);
                 Process me = Process.GetCurrentProcess();
 
                 foreach (Process p in ps)

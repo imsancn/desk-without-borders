@@ -643,7 +643,7 @@ internal static class Common
     {
         try
         {
-            string fileName = GetMyStorageDir() + @"ScreenCaptureByMouseWithoutBorders.png";
+            string fileName = GetMyStorageDir() + @"ScreenCaptureByDWB.png";
             int w = MachineStuff.desktopBounds.Right - MachineStuff.desktopBounds.Left;
             int h = MachineStuff.desktopBounds.Bottom - MachineStuff.desktopBounds.Top;
             Bitmap bm = new(w, h);

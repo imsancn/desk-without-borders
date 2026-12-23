@@ -811,8 +811,8 @@ internal static class MachineStuff
         {
             Logger.Log("Not physical console session.");
             _ = MessageBox.Show(
-                "请在物理控制台会话中运行无界鼠标。\r\n本程序不支持在远程桌面或虚拟机会话中运行。",
-                "无界鼠标",
+                "请在物理控制台会话中运行 DWB。\r\n本程序不支持在远程桌面或虚拟机会话中运行。",
+                "DWB",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Stop);
             return;
@@ -856,7 +856,7 @@ internal static class MachineStuff
 
         if (!WinAPI.IsCurrentSessionAllowed())
         {
-            Common.ShowToolTip("无界鼠标无法在远程桌面或虚拟机会话中使用。", 5000);
+            Common.ShowToolTip("DWB 无法在远程桌面或虚拟机会话中使用。", 5000);
         }
 
 #if NEW_SETTINGS_FORM

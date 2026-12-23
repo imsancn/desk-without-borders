@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <UseWindowsForms>true</UseWindowsForms>
-    <AssemblyName>MouseWithoutBordersHelper</AssemblyName>
+    <AssemblyName>DWBHelper</AssemblyName>
     <RootNamespace>MouseWithoutBorders</RootNamespace>
     <ApplicationIcon>..\MouseWithoutBorders\Logo.ico</ApplicationIcon>
     <NoWin32Manifest>true</NoWin32Manifest>

@@ -42,7 +42,7 @@ namespace ManagedCommon
                 try
                 {
                     var baseDir = Microsoft.PowerToys.Settings.UI.Library.Utilities.Helper.LocalApplicationDataFolder();
-                    var relative = (logSubPath ?? "\\MouseWithoutBorders\\Logs").TrimStart('\\', '/');
+                    var relative = (logSubPath ?? "\\DWB\\Logs").TrimStart('\\', '/');
                     _logDirectory = Path.Combine(baseDir, relative);
                     Directory.CreateDirectory(_logDirectory);
                     _initialized = true;
@@ -70,7 +70,7 @@ namespace ManagedCommon
         {
             if (!_initialized)
             {
-                InitializeLogger("\\MouseWithoutBorders\\Logs");
+                InitializeLogger("\\DWB\\Logs");
             }
 
             if (string.IsNullOrEmpty(_logDirectory))

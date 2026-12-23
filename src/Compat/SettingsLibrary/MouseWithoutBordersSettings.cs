@@ -15,7 +15,7 @@ namespace Microsoft.PowerToys.Settings.UI.Library
 {
     public class MouseWithoutBordersSettings : BasePTModuleSettings, ISettingsConfig, IHotkeyConfig
     {
-        public const string ModuleName = "MouseWithoutBorders";
+        public const string ModuleName = "DWB";
 
         private static readonly JsonSerializerOptions _serializerOptions = new JsonSerializerOptions
         {

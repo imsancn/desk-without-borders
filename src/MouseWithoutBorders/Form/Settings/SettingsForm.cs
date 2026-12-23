@@ -21,7 +21,7 @@ namespace MouseWithoutBorders
             InitializeComponent();
 
             toolTipManual.ToolTipTitle = Application.ProductName;
-            Text = "无界鼠标 - 配置向导";
+            Text = "DWB - 配置向导";
 
             Logger.LogDebug("FIRST RUN, SHOWING THE FIRST SETUP PAGE.");
 

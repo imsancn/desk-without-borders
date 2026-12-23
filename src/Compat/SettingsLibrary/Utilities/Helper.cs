@@ -29,7 +29,7 @@ namespace Microsoft.PowerToys.Settings.UI.Library.Utilities
 
         public static string GetModuleFolderPath(string moduleName)
         {
-            var folderName = string.IsNullOrWhiteSpace(moduleName) ? "MouseWithoutBorders" : moduleName;
+            var folderName = string.IsNullOrWhiteSpace(moduleName) ? "DWB" : moduleName;
             return Path.Combine(LocalApplicationDataFolder(), folderName);
         }
 

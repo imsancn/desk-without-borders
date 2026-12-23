@@ -13,14 +13,14 @@ namespace MouseWithoutBorders;
 
 internal static class ClipboardHelperIpc
 {
-    private const string HelperExecutableName = "MouseWithoutBordersHelper.exe";
+    private const string HelperExecutableName = "DWBHelper.exe";
     private const int ConnectionTimeoutMilliseconds = 10_000;
 
     internal static string GetPipeName(int sessionId)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(sessionId);
 
-        return $"MouseWithoutBorders.Standalone.v2.ClipboardHelper.Session.{sessionId}";
+        return $"DWB.Standalone.v2.ClipboardHelper.Session.{sessionId}";
     }
 
     internal static string VerifyClient(NamedPipeServerStream stream, SecurityIdentifier intendedUser, int sessionId)

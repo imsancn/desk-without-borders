@@ -43,7 +43,7 @@ namespace MouseWithoutBordersService
             var host = builder
             .UseWindowsService(options =>
             {
-                options.ServiceName = "MouseWithoutBorders.Service";
+                options.ServiceName = "DWB.Service";
             })
             .ConfigureServices(services =>
             {

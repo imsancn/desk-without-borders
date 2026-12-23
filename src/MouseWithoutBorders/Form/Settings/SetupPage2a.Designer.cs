@@ -253,7 +253,7 @@ namespace MouseWithoutBorders
             this.HelpLabel.Padding = new System.Windows.Forms.Padding(8);
             this.HelpLabel.Size = new System.Drawing.Size(381, 130);
             this.HelpLabel.TabIndex = 26;
-            this.HelpLabel.Text = "请在服务端（第一台主机）电脑上打开无界鼠标向导并选择「作为服务端」，界面会直接显示：\r\n\r\n1. 安全密钥（严格区分大小写，可点“复制密钥”）\r\n2. 服务端电脑名称与局域网 IP 地址\r\n\r\n若服务端已完成配对，也可右键托盘图标打开“设置”查看。";
+            this.HelpLabel.Text = "请在服务端（第一台主机）电脑上打开 DWB 向导并选择「作为服务端」，界面会直接显示：\r\n\r\n1. 安全密钥（严格区分大小写，可点“复制密钥”）\r\n2. 服务端电脑名称与局域网 IP 地址\r\n\r\n若服务端已完成配对，也可右键托盘图标打开“设置”查看。";
             this.HelpLabel.Visible = false;
             //
             // SetupPage2a

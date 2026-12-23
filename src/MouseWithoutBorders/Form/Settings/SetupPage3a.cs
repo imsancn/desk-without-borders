@@ -136,7 +136,7 @@ namespace MouseWithoutBorders
 
             if (SocketStuff.LastClientProtocolMismatch)
             {
-                FinishWithError("协议版本不兼容！请确认服务端与客户端均为同一独立版无界鼠标（不支持连接旧版 Microsoft Garage 2.2）。");
+                FinishWithError("协议版本不兼容！请确认服务端与客户端均为同一独立版 DWB（不支持连接旧版 Microsoft Garage 2.2）。");
                 return;
             }
 

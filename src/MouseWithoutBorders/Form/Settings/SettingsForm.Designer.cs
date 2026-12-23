@@ -78,7 +78,7 @@
             this.Name = "SettingsForm";
             this.SizeGripStyle = System.Windows.Forms.SizeGripStyle.Hide;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "无界鼠标 - 配置向导";
+            this.Text = "DWB - 配置向导";
             this.TopMost = true;
             this.TransparencyKey = System.Drawing.Color.Magenta;
             ((System.ComponentModel.ISupportInitialize)(this.closeWindowButton)).EndInit();

@@ -43,7 +43,7 @@ internal static class Service
 
         Task task = Task.Run(() =>
         {
-            Process[] ps = Process.GetProcessesByName("MouseWithoutBordersSvc");
+            Process[] ps = Process.GetProcessesByName("DWBService");
 
             if (ps.Length != 0)
             {
@@ -55,13 +55,13 @@ internal static class Service
 
                 foreach (Process pp in ps)
                 {
-                    Logger.Log(string.Format(CultureInfo.InvariantCulture, "Killing process MouseWithoutBordersSvc {0}.", pp.Id));
+                    Logger.Log(string.Format(CultureInfo.InvariantCulture, "Killing process DWBService {0}.", pp.Id));
                     pp.KillProcess();
                 }
             }
 
             lastStartServiceTime = DateTime.UtcNow;
-            ServiceController service = new("MouseWithoutBordersSvc");
+            ServiceController service = new("DWB.Service");
 
             try
             {
@@ -73,8 +73,8 @@ internal static class Service
                 {
                     shownErrMessage = true;
                     _ = MessageBox.Show(
-                        "无界鼠标服务尚未安装，请先运行安装脚本 install-service.ps1！",
-                        "无界鼠标",
+                        "DWB 服务尚未安装，请先运行安装脚本 install-service.ps1！",
+                        "DWB",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error);
                 }
@@ -89,7 +89,7 @@ internal static class Service
                 while (service.Status != ServiceControllerStatus.Stopped && c++ < 5)
                 {
                     Thread.Sleep(1000);
-                    service = new ServiceController("MouseWithoutBordersSvc");
+                    service = new ServiceController("DWB.Service");
                 }
 
                 if (string.IsNullOrWhiteSpace(desktopToRunMouseWithoutBordersOn))
