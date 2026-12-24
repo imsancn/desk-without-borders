@@ -244,7 +244,7 @@
             this.NotifyIcon.BalloonTipTitle = "Microsoft® Visual Studio® 2010";
             this.NotifyIcon.ContextMenuStrip = this.MainMenu;
             this.NotifyIcon.Icon = ((System.Drawing.Icon)(resources.GetObject("notifyIcon.Icon")));
-            this.NotifyIcon.Text = "Microsoft® Visual Studio® 2010";
+            this.NotifyIcon.Text = "桌无界";
             this.NotifyIcon.MouseDown += new System.Windows.Forms.MouseEventHandler(this.NotifyIcon_MouseDown);
             // 
             // picLogonLogo

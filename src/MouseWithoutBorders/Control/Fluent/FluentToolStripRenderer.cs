@@ -1,5 +1,5 @@
-// Copyright (c) Microsoft Corporation
-// The Microsoft Corporation licenses this file to you under the MIT license.
+// Copyright (c) 2026 imsancn (Desk without Borders / DWB).
+// Licensed under the GNU General Public License v3.0 (GPL-3.0).
 // See the LICENSE file in the project root for more information.
 
 using System;

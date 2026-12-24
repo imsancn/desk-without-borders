@@ -37,7 +37,7 @@ namespace MouseWithoutBorders
             labelProductName.Text = "桌无界 (Desk without Borders)";
             labelVersion.Text = string.Format(CultureInfo.CurrentCulture, "版本 v{0}", Application.ProductVersion);
             labelAuthor.Text = "作者 / 维护者：imsancn";
-            labelCopyright.Text = "基于 Microsoft PowerToys Mouse without Borders 独立演进 (MIT 开源协议)";
+            labelCopyright.Text = "基于 Microsoft PowerToys Mouse without Borders 独立演进 (GPL-3.0 开源协议)";
             labelCompanyName.Text = "原作者: Truong Do (Đỗ Đức Trường) | 桌无界维护: imsancn";
 
             textBoxContributors.Text = "* 桌无界 (Desk without Borders / DWB) 作者 / 维护者: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n";
@@ -260,7 +260,7 @@ namespace MouseWithoutBorders
                 "ECDH P-256 + HKDF",
                 "AES-256-GCM",
                 "PBKDF2-SHA512 (100k)",
-                "MIT License",
+                "GPL-3.0 License",
             };
 
             private readonly Font _pillFont = ThemePalette.CreateUiFont(8.5F, FontStyle.Bold);

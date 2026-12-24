@@ -1,4 +1,4 @@
-# 桌无界 (Desk without Borders) v1.2.1
+# 桌无界 (Desk without Borders) v1.3.0
 
 基于微软开源仓库 [`microsoft/PowerToys`](https://github.com/microsoft/PowerToys) `main` 分支最新源码（提交 `9c158304dc9e30ab2cc28c7e3c86a089a8db6fd2`，`2026-12-23`）剥离 PowerToys 运行时与 C++/WinRT 依赖后独立演进与编译，保留经典设置窗口与首次配对向导，并提供完整简体中文界面。
 
@@ -6,12 +6,22 @@
 
 - 作者 / 维护者：[`imsancn`](https://github.com/imsancn)
 - 项目仓库：[`imsancn/desk-without-borders`](https://github.com/imsancn/desk-without-borders)
-- 当前版本：`v1.2.1`
-- 开源协议：MIT（见 `LICENSE`）
+- 当前版本：`v1.3.0`
+- 开源协议：GPL-3.0（见 `LICENSE`；上游微软组件 MIT 声明见 `THIRD_PARTY_NOTICES.md`）
 - 目标平台：Windows 10 / 11（64 位 `win-x64`）
 - 工具链：`.NET 11 SDK`（`11.0.101`）
 - 配置文件：`%LOCALAPPDATA%\DWB\settings.json`（首次启动时会自动从旧版 `%LOCALAPPDATA%\MouseWithoutBorders\settings.json` 进行一次性迁移，并保留原文件作为备份）
 - 日志目录：`%LOCALAPPDATA%\DWB\Logs\`
+
+---
+
+## 软件界面预览
+
+| 浅色主题 · 设备与连接 | 深色主题 · 设备与连接 |
+| :---: | :---: |
+| ![浅色主题主界面](docs/images/preview-light.png) | ![深色主题主界面](docs/images/preview-dark.png) |
+| **快速配对向导（IP 主动配对）** | **6 位验证码确认弹窗** |
+| ![快速配对向导](docs/images/preview-wizard.png) | ![配对确认弹窗](docs/images/preview-pairing-confirm.png) |
 
 ---
 
@@ -25,6 +35,14 @@
 - **平滑迁移**：从旧版独立构建升级到桌无界（DWB）时，自动迁移 `%LOCALAPPDATA%\MouseWithoutBorders\settings.json` 至 `%LOCALAPPDATA%\DWB\settings.json`。
 - **跨屏光标边缘停留（Raw Input）**：通过 Windows Raw Input 捕获物理鼠标相对位移，鼠标跨屏切换到其他电脑时自然停留在离开屏幕的边缘位置，切回本机时衔接更顺滑。
 - **高权限应用兼容（UIPI）**：支持托盘一键 **以管理员身份重启** 及设置中 **以管理员身份运行**，解决客户端管理员权限应用或游戏内鼠标只能移动无法点击的问题。
+
+---
+
+## v1.3.0 版本更新说明
+
+- **开源协议切换为 GPL-3.0**：项目整体作品及衍生修改采用 GNU GPL v3.0 开源协议发布，新增 `THIRD_PARTY_NOTICES.md` 完整保留微软上游组件与第三方依赖的 MIT 许可声明，并随发布包一并分发。
+- **界面与托盘状态优化**：精简冗余配对按钮、权限横幅与无效托盘菜单项；托盘图标悬停提示实时显示各电脑连接状态圆点并完善 63 字符截断边界处理。
+- **说明文档完善**：新增深浅双主题主设置窗口、IP 主动配对向导及 6 位验证码确认弹窗的软件预览截图。
 
 ---
 
@@ -66,8 +84,8 @@
 
 | 版本目录 / 压缩包 | 目标机前置要求 | 特点 |
 | :--- | :--- | :--- |
-| `DWB-v1.2.1-x64-lite`（`.zip`：`DWB-v1.2.1-x64-lite.zip`，精简版） | 需安装 **.NET 11 Desktop Runtime (x64)** | 体积小巧，适合多台电脑已装运行库时使用 |
-| `DWB-v1.2.1-x64-full`（`.zip`：`DWB-v1.2.1-x64-full.zip`，完整版） | **零依赖** | 自带运行库，解压即用，适合拷贝到新电脑绿色运行 |
+| `DWB-v1.3.0-x64-lite`（`.zip`：`DWB-v1.3.0-x64-lite.zip`，精简版） | 需安装 **.NET 11 Desktop Runtime (x64)** | 体积小巧，适合多台电脑已装运行库时使用 |
+| `DWB-v1.3.0-x64-full`（`.zip`：`DWB-v1.3.0-x64-full.zip`，完整版） | **零依赖** | 自带运行库，解压即用，适合拷贝到新电脑绿色运行 |
 
 两个版本都包含以下 3 个可执行文件（共享同一目录，功能与性能完全一致）：
 - `DWB.exe`：主程序（系统托盘、设置窗口、配置向导、键鼠控制与网络通信）
@@ -189,3 +207,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1
 - 原作者：Truong Do (Đỗ Đức Trường)
 - 上游项目：[Microsoft PowerToys - Mouse without Borders](https://github.com/microsoft/PowerToys/tree/main/src/modules/MouseWithoutBorders)（MIT License）
 - 桌无界 (Desk without Borders / DWB) 作者 / 维护者：[`imsancn`](https://github.com/imsancn)（仓库：[`imsancn/desk-without-borders`](https://github.com/imsancn/desk-without-borders)）
+
+---
+
+## 开源协议
+
+本项目整体作品及衍生修改采用 **GNU General Public License v3.0 (GPL-3.0)** 开源协议发布，完整正文见 [`LICENSE`](LICENSE)。
+
+微软上游 `Mouse without Borders` 组件及第三方 NuGet 依赖的版权与 MIT 许可声明完整保留于 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。

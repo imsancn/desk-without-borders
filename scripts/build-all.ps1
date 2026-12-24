@@ -88,6 +88,7 @@ foreach ($flavor in $flavors) {
 
     # Copy helper scripts & license docs into package
     Copy-Item (Join-Path $repoRoot "LICENSE") -Destination $outDir -Force
+    Copy-Item (Join-Path $repoRoot "THIRD_PARTY_NOTICES.md") -Destination $outDir -Force
     Copy-Item (Join-Path $repoRoot "UPSTREAM_COMMIT.txt") -Destination $outDir -Force
     Copy-Item (Join-Path $repoRoot "README.md") -Destination $outDir -Force
     Copy-Item (Join-Path $repoRoot "scripts\install-service.ps1") -Destination $outDir -Force

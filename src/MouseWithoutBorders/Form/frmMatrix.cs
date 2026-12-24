@@ -1858,7 +1858,7 @@ namespace MouseWithoutBorders
                 linkRepo.VisitedLinkColor = p.Accent;
             });
 
-            var badges = new[] { "ECDH P-256 + HKDF", "AES-256-GCM", "PBKDF2-SHA512 (100k)", "MIT License" };
+            var badges = new[] { "ECDH P-256 + HKDF", "AES-256-GCM", "PBKDF2-SHA512 (100k)", "GPL-3.0 License" };
             int bx = S(95);
             foreach (string badgeText in badges)
             {
@@ -1866,7 +1866,7 @@ namespace MouseWithoutBorders
                 Size measured = TextRenderer.MeasureText(badgeText, badge.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
                 badge.Size = new Size(measured.Width + S(16), S(22));
                 badge.Location = new Point(bx, S(98));
-                bool isLicense = badgeText == "MIT License";
+                bool isLicense = badgeText == "GPL-3.0 License";
                 RegisterThemeBinding(p =>
                 {
                     badge.BackColor = isLicense ? p.SuccessBg : p.AccentSoft;

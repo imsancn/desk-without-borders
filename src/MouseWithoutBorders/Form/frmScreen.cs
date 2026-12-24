@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -66,6 +67,7 @@ namespace MouseWithoutBorders
         private bool _lastTrayConnectedState;
         private int _lastTrayIconCode = -1;
         private bool _lastTrayTaskbarDark;
+        private string _lastTrayTooltipText;
         private int _trayWatchTicks;
         private bool _themeEventsHooked;
 
@@ -771,6 +773,13 @@ namespace MouseWithoutBorders
                 {
                     ChangeIcon(_lastTrayIconCode);
                 }
+
+                string tooltipText = BuildTrayTooltipText();
+                if (!string.Equals(tooltipText, _lastTrayTooltipText, StringComparison.Ordinal))
+                {
+                    _lastTrayTooltipText = tooltipText;
+                    SetTrayIconText(tooltipText);
+                }
             }
             catch (Exception ex)
             {
@@ -990,42 +999,129 @@ namespace MouseWithoutBorders
 
         internal void SetTrayIconText(string value)
         {
+            value ??= string.Empty;
             if (value.Length > 63)
             {
-                value = value[..63];
+                int len = 63;
+                if (char.IsHighSurrogate(value[len - 1]))
+                {
+                    len--;
+                }
+
+                value = value[..len];
             }
 
-            NotifyIcon.Text = value;
+            if (!string.Equals(NotifyIcon.Text, value, StringComparison.Ordinal))
+            {
+                NotifyIcon.Text = value;
+            }
+        }
+
+        private static string GetMachineStatusDot(string machineName)
+        {
+            if (machineName.Equals(Common.MachineName, StringComparison.OrdinalIgnoreCase))
+            {
+                return "\U0001F535";
+            }
+
+            SocketStatus dominant = SocketStatus.NA;
+            SocketStuff sk = Common.Sk;
+            if (sk != null)
+            {
+                lock (sk.TcpSocketsLock)
+                {
+                    if (sk.TcpSockets != null)
+                    {
+                        foreach (TcpSk t in sk.TcpSockets)
+                        {
+                            if (t != null && !string.IsNullOrEmpty(t.MachineName) && machineName.Equals(t.MachineName, StringComparison.OrdinalIgnoreCase) && t.Status > dominant)
+                            {
+                                dominant = t.Status;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return dominant switch
+            {
+                SocketStatus.Connected => "\U0001F7E2",
+                SocketStatus.Connecting or SocketStatus.Handshaking or SocketStatus.Resolving => "\U0001F7E1",
+                SocketStatus.InvalidKey or SocketStatus.Timeout or SocketStatus.Error or SocketStatus.SendError => "\U0001F534",
+                _ => "\u26AA",
+            };
+        }
+
+        private static string BuildTrayTooltipText()
+        {
+            string[] x = MachineStuff.MachineMatrix;
+            var entries = new List<(string Dot, string Name)>();
+            if (x != null)
+            {
+                foreach (string raw in x)
+                {
+                    string name = raw?.Trim();
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        entries.Add((GetMachineStatusDot(name), name));
+                    }
+                }
+            }
+
+            if (entries.Count == 0)
+            {
+                return "桌无界";
+            }
+
+            int fixedOverhead = entries.Count - 1;
+            int totalLength = fixedOverhead;
+            foreach ((string dot, string name) in entries)
+            {
+                int entryOverhead = dot.Length + 1;
+                fixedOverhead += entryOverhead;
+                totalLength += entryOverhead + name.Length;
+            }
+
+            int maxNameLen = int.MaxValue;
+            if (totalLength > 63)
+            {
+                int remaining = Math.Max(0, 63 - fixedOverhead);
+                maxNameLen = Math.Max(1, remaining / entries.Count);
+            }
+
+            var lines = new string[entries.Count];
+            for (int i = 0; i < entries.Count; i++)
+            {
+                (string dot, string name) = entries[i];
+                if (name.Length > maxNameLen)
+                {
+                    if (maxNameLen > 1)
+                    {
+                        int cut = maxNameLen - 1;
+                        if (char.IsHighSurrogate(name[cut - 1]))
+                        {
+                            cut--;
+                        }
+
+                        name = cut > 0 ? string.Concat(name.AsSpan(0, cut), "…") : "…";
+                    }
+                    else
+                    {
+                        name = char.IsHighSurrogate(name[0]) ? "…" : name[..1];
+                    }
+                }
+
+                lines[i] = $"{dot} {name}";
+            }
+
+            return string.Join("\n", lines);
         }
 
         internal void UpdateNotifyIcon()
         {
-            string[] x = MachineStuff.MachineMatrix;
-            string iconText;
-            if (x != null && (x[0].Length > 0 || x[1].Length > 0 || x[2].Length > 0 || x[3].Length > 0))
-            {
-                iconText = Setting.Values.MatrixOneRow
-                    ? string.Format(
-                        CultureInfo.CurrentCulture,
-                        "[{0}][{1}][{2}][{3}]",
-                        x[0].Trim(),
-                        x[1].Trim(),
-                        x[2].Trim(),
-                        x[3].Trim())
-                    : string.Format(
-                        CultureInfo.CurrentCulture,
-                        "[{0}][{1}]\r\n[{2}][{3}]",
-                        x[0].Trim(),
-                        x[1].Trim(),
-                        x[2].Trim(),
-                        x[3].Trim());
-
-                SetTrayIconText(iconText);
-            }
-            else
-            {
-                SetTrayIconText(Application.ProductName);
-            }
+            string iconText = BuildTrayTooltipText();
+            _lastTrayTooltipText = iconText;
+            SetTrayIconText(iconText);
         }
 
         internal void ShowToolTip(string txt, int timeOutInMilliseconds, ToolTipIcon icon = ToolTipIcon.Info, bool forceEvenIfHidingOldUI = false)
