@@ -88,7 +88,8 @@ namespace MouseWithoutBorders
             Text = Setting.Values.MyID;
             NotifyIcon.BalloonTipText = "桌无界";
             NotifyIcon.BalloonTipTitle = "桌无界";
-            menuGenDumpFile.Visible = true;
+            menuGenDumpFile.Visible = false;
+            menuHelp.Visible = false;
 
             Helper.WndProcCounter++;
 
@@ -1133,14 +1134,13 @@ namespace MouseWithoutBorders
 
         private void UpdateRestartAsAdminMenuItem()
         {
-            if (Program.HasElevatedInputPrivilege())
+            if (Program.HasElevatedInputPrivilege() || Common.RunOnLogonDesktop)
             {
-                menuRestartAsAdmin.Text = Program.IsRunningAsSystem() ? "✓ 当前权限：系统服务" : "✓ 已以管理员身份运行";
-                menuRestartAsAdmin.Enabled = false;
-                menuRestartAsAdmin.ToolTipText = "当前已具备高权限输入能力，可操作游戏、任务管理器等管理员窗口。";
+                menuRestartAsAdmin.Visible = false;
             }
             else
             {
+                menuRestartAsAdmin.Visible = true;
                 menuRestartAsAdmin.Text = "以管理员身份重启(&A)";
                 menuRestartAsAdmin.Enabled = true;
                 menuRestartAsAdmin.ToolTipText = "以管理员权限重新启动，解决游戏、任务管理器等高权限窗口无法点击操作的问题。";

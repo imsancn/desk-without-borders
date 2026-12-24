@@ -87,7 +87,6 @@ namespace MouseWithoutBorders
         private Panel _sidebarFooterPanel;
         private Panel _sidebarStatusDot;
         private Label _sidebarStatusLabel;
-        private FluentButton _sidebarPairButton;
         private Panel _contentHost;
         private Panel _pageDevices;
         private Panel _pageControls;
@@ -97,7 +96,6 @@ namespace MouseWithoutBorders
 
         // Page 1: Devices & Connection
         private Label _devicesConnPill;
-        private FluentButton _buttonPairByIpTop;
         private FluentCard _privilegeBannerCard;
         private Panel _privilegeIconPanel;
         private Label _privilegeTitleLabel;
@@ -518,8 +516,8 @@ namespace MouseWithoutBorders
             _sidebarFooterPanel = new Panel
             {
                 Dock = DockStyle.Bottom,
-                Height = S(92),
-                Padding = new Padding(S(14), S(10), S(14), S(14)),
+                Height = S(44),
+                Padding = new Padding(S(14), S(10), S(14), S(10)),
                 BackColor = Color.Transparent,
             };
             _sidebarFooterPanel.Paint += (_, e) =>
@@ -553,19 +551,8 @@ namespace MouseWithoutBorders
             };
             RegisterThemeBinding(p => _sidebarStatusLabel.ForeColor = p.MutedText);
 
-            _sidebarPairButton = new FluentButton
-            {
-                Text = "+ 通过 IP 配对电脑",
-                Variant = FluentButtonVariant.Subtle,
-                Dock = DockStyle.Bottom,
-                Height = S(34),
-                CornerRadius = 7f,
-            };
-            _sidebarPairButton.Click += ButtonPairByIp_Click;
-
             _sidebarFooterPanel.Controls.Add(_sidebarStatusDot);
             _sidebarFooterPanel.Controls.Add(_sidebarStatusLabel);
-            _sidebarFooterPanel.Controls.Add(_sidebarPairButton);
 
             // Dock order: Fill first, Top/Bottom after
             _sidebarPanel.Controls.Add(navHost);
@@ -642,15 +629,6 @@ namespace MouseWithoutBorders
             };
             RegisterThemeBinding(p => lblSubtitle.ForeColor = p.MutedText);
 
-            _buttonPairByIpTop = new FluentButton
-            {
-                Text = "+ 通过 IP 配对",
-                Variant = FluentButtonVariant.Primary,
-                Size = new Size(S(126), S(34)),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            };
-            _buttonPairByIpTop.Click += ButtonPairByIp_Click;
-
             _devicesConnPill = CreatePillLabel("等待连接 · TCP 15100/15101", ThemePalette.CreateUiFont(8f, FontStyle.Bold));
             _devicesConnPill.Size = new Size(S(186), S(26));
             _devicesConnPill.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -658,11 +636,9 @@ namespace MouseWithoutBorders
             headerPanel.Controls.Add(lblTitle);
             headerPanel.Controls.Add(lblSubtitle);
             headerPanel.Controls.Add(_devicesConnPill);
-            headerPanel.Controls.Add(_buttonPairByIpTop);
             headerPanel.Resize += (_, _) =>
             {
-                _buttonPairByIpTop.Location = new Point(headerPanel.ClientSize.Width - _buttonPairByIpTop.Width, S(8));
-                _devicesConnPill.Location = new Point(_buttonPairByIpTop.Left - _devicesConnPill.Width - S(10), S(12));
+                _devicesConnPill.Location = new Point(headerPanel.ClientSize.Width - _devicesConnPill.Width, S(12));
             };
 
             // Dynamic privilege banner
@@ -1028,8 +1004,17 @@ namespace MouseWithoutBorders
             int headerBottom = S(66);
             int gap = S(12);
 
-            _privilegeBannerCard.Location = new Point(0, headerBottom);
-            _privilegeBannerCard.Size = new Size(w, S(60));
+            int matrixTop;
+            if (_privilegeBannerCard.Visible)
+            {
+                _privilegeBannerCard.Location = new Point(0, headerBottom);
+                _privilegeBannerCard.Size = new Size(w, S(60));
+                matrixTop = _privilegeBannerCard.Bottom + gap;
+            }
+            else
+            {
+                matrixTop = headerBottom;
+            }
 
             int keyH = _keyCardExpanded ? S(118) : S(44);
             int bottomBarTop = _pageDevices.ClientSize.Height - S(42);
@@ -1039,7 +1024,6 @@ namespace MouseWithoutBorders
             _keyBodyPanel.Visible = _keyCardExpanded;
             _keyChevronLabel.Text = _keyCardExpanded ? "▾" : "▸";
 
-            int matrixTop = _privilegeBannerCard.Bottom + gap;
             int matrixH = Math.Max(S(180), keyTop - gap - matrixTop);
             _matrixCard.Location = new Point(0, matrixTop);
             _matrixCard.Size = new Size(w, matrixH);
@@ -1077,15 +1061,10 @@ namespace MouseWithoutBorders
                 return;
             }
 
-            if (Program.HasElevatedInputPrivilege())
-            {
-                _privilegeTitleLabel.Text = Program.IsRunningAsSystem()
-                    ? "当前已以系统服务权限运行"
-                    : "当前已以管理员身份运行";
-                _privilegeSubtitleLabel.Text = "支持跨屏操作游戏、任务管理器等高权限窗口";
-                _buttonRestartAsAdmin.Visible = false;
-            }
-            else
+            bool elevated = Program.HasElevatedInputPrivilege();
+            _privilegeBannerCard.Visible = !elevated;
+
+            if (!elevated)
             {
                 _privilegeTitleLabel.Text = "当前为普通权限运行";
                 _privilegeSubtitleLabel.Text = "在客户端打开游戏、任务管理器等高权限窗口时可能无法点击操作";
@@ -1094,6 +1073,10 @@ namespace MouseWithoutBorders
 
             ApplyPrivilegeBannerTheme(ThemeManager.Current);
             _privilegeIconPanel.Invalidate();
+            if (_pageDevices != null)
+            {
+                LayoutDevicesPage();
+            }
         }
 
         private void ApplyPrivilegeBannerTheme(ThemePalette p)
@@ -1913,7 +1896,7 @@ namespace MouseWithoutBorders
             var infoRows = new[]
             {
                 ("配置文件", settingsPath),
-                ("通信端口", "TCP 15100（控制 / 输入） · TCP 15101（安全配对 / 加密）"),
+                ("通信端口", "TCP 15100（剪贴板 / 文件） · TCP 15101（键鼠控制 / IP 配对）"),
                 ("运行组件", "DWB.exe / DWBHelper.exe / DWBService.exe"),
                 ("维护脚本", "install-service.ps1 / uninstall.ps1"),
                 ("上游致谢", "Truong Do 及 Microsoft PowerToys Mouse Without Borders (9c158304)"),
@@ -2501,11 +2484,6 @@ namespace MouseWithoutBorders
             LayoutHotkeysPage();
             LayoutNetworkPage();
             LayoutAboutPage();
-        }
-
-        private void ButtonPairByIp_Click(object sender, EventArgs e)
-        {
-            PairingManager.ShowIpPairingDialog();
         }
 
         private void ButtonReconnect_Click(object sender, EventArgs e)

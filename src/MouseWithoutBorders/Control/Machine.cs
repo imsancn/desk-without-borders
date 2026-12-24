@@ -25,13 +25,11 @@ namespace MouseWithoutBorders
         private bool _checkAble = true;
         private bool _hovered;
         private bool _closeHovered;
-        private bool _manualLinkHovered;
         private bool _editingName;
         private bool _mouseDownLeft;
         private bool _dragStarted;
         private Point _mouseDownLocation;
         private RectangleF _closeRect;
-        private RectangleF _manualLinkRect;
         private RectangleF _nameRect;
         private string _lastTooltip;
 
@@ -377,7 +375,7 @@ namespace MouseWithoutBorders
             }
             else if (IsEmptySlot)
             {
-                tip = "点击通过 IP 配对新电脑，或点击下方「手动输入」填写电脑名。";
+                tip = "点击通过 IP 快速配对电脑（右键可手动输入电脑名）";
             }
             else if (IsDiscoveredDisabledSlot)
             {
@@ -399,10 +397,6 @@ namespace MouseWithoutBorders
             }
 
             if (_closeHovered && CanRemove)
-            {
-                Cursor = Cursors.Hand;
-            }
-            else if (_manualLinkHovered && IsEmptySlot)
             {
                 Cursor = Cursors.Hand;
             }
@@ -499,7 +493,6 @@ namespace MouseWithoutBorders
             base.OnMouseLeave(e);
             _hovered = false;
             _closeHovered = false;
-            _manualLinkHovered = false;
             Invalidate();
         }
 
@@ -508,18 +501,16 @@ namespace MouseWithoutBorders
             base.OnMouseMove(e);
 
             bool prevClose = _closeHovered;
-            bool prevManual = _manualLinkHovered;
             _closeHovered = CanRemove && _closeRect.Contains(e.Location);
-            _manualLinkHovered = IsEmptySlot && _manualLinkRect.Contains(e.Location);
 
-            if (prevClose != _closeHovered || prevManual != _manualLinkHovered)
+            if (prevClose != _closeHovered)
             {
                 Invalidate();
             }
 
             UpdateCursorAndTooltip();
 
-            if (_mouseDownLeft && !_dragStarted && !IsEmptySlot && !_closeHovered && !_manualLinkHovered)
+            if (_mouseDownLeft && !_dragStarted && !IsEmptySlot && !_closeHovered)
             {
                 Size dragSize = SystemInformation.DragSize;
                 int dx = Math.Abs(e.X - _mouseDownLocation.X);
@@ -573,15 +564,7 @@ namespace MouseWithoutBorders
 
             if (IsEmptySlot)
             {
-                if (_manualLinkRect.Contains(e.Location))
-                {
-                    BeginNameEdit();
-                }
-                else
-                {
-                    AddPeerRequested?.Invoke(this, EventArgs.Empty);
-                }
-
+                AddPeerRequested?.Invoke(this, EventArgs.Empty);
                 return;
             }
 
@@ -662,26 +645,17 @@ namespace MouseWithoutBorders
                 g.DrawPath(pen, path);
             }
 
-            // Plus circle + labels scaled proportionally so compact 2x2 cards never clip.
+            // Plus circle + single centered label scaled proportionally so compact 2x2 cards never clip.
             bool compact = cardRect.Height < 120f * s;
             float cx = cardRect.X + (cardRect.Width / 2f);
-            float linkW = 68f * s;
-            float linkH = compact ? 15f * s : 18f * s;
-            float bottomPad = compact ? 6f * s : 10f * s;
-            _manualLinkRect = new RectangleF(cx - (linkW / 2f), cardRect.Bottom - bottomPad - linkH, linkW, linkH);
-
+            float circleSize = compact ? 28f * s : 32f * s;
+            float gap = compact ? 6f * s : 8f * s;
             float titleH = compact ? 18f * s : 21f * s;
-            float titleTop = _manualLinkRect.Top - (compact ? 1f * s : 2f * s) - titleH;
-            var labelRect = new Rectangle(
-                (int)Math.Round(cardRect.X + (6f * s)),
-                (int)Math.Round(titleTop),
-                Math.Max(1, (int)Math.Round(cardRect.Width - (12f * s))),
-                (int)Math.Round(titleH));
+            float groupH = circleSize + gap + titleH;
+            float groupTop = cardRect.Top + ((cardRect.Height - groupH) / 2f);
 
-            float topAvail = Math.Max(20f * s, titleTop - cardRect.Top);
-            float circleSize = Math.Min(compact ? 26f * s : 30f * s, topAvail - (10f * s));
-            float cy = cardRect.Top + (topAvail / 2f);
-            var circleRect = new RectangleF(cx - (circleSize / 2f), cy - (circleSize / 2f), circleSize, circleSize);
+            var circleRect = new RectangleF(cx - (circleSize / 2f), groupTop, circleSize, circleSize);
+            float cy = circleRect.Y + (circleSize / 2f);
             using (var cBrush = new SolidBrush(_hovered ? p.AccentSoft : p.CardBg))
             using (var cPen = new Pen(_hovered ? p.Accent : p.Border, Math.Max(1f, s)))
             {
@@ -700,24 +674,19 @@ namespace MouseWithoutBorders
                 g.DrawLine(plusPen, cx, cy - arm, cx, cy + arm);
             }
 
-            using (var titleFont = ThemePalette.CreateUiFont(compact ? 8.25f : 8.75f, FontStyle.Bold))
-            {
-                TextRenderer.DrawText(
-                    g,
-                    "通过 IP 配对",
-                    titleFont,
-                    labelRect,
-                    _hovered ? p.Accent : p.Text,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-            }
+            var labelRect = new Rectangle(
+                (int)Math.Round(cardRect.X + (6f * s)),
+                (int)Math.Round(circleRect.Bottom + gap),
+                Math.Max(1, (int)Math.Round(cardRect.Width - (12f * s))),
+                (int)Math.Round(titleH));
 
-            using var linkFont = ThemePalette.CreateUiFont(7.5f, _manualLinkHovered ? FontStyle.Underline : FontStyle.Regular);
+            using var titleFont = ThemePalette.CreateUiFont(compact ? 8.25f : 8.75f, FontStyle.Bold);
             TextRenderer.DrawText(
                 g,
-                "手动输入",
-                linkFont,
-                Rectangle.Round(_manualLinkRect),
-                _manualLinkHovered ? p.Accent : p.MutedText,
+                "通过 IP 配对",
+                titleFont,
+                labelRect,
+                _hovered ? p.Accent : p.Text,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         }
 
