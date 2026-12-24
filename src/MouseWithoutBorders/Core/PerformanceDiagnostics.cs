@@ -1,0 +1,952 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 imsancn
+// Based on Microsoft PowerToys Mouse without Borders (MIT License).
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+using MouseWithoutBorders.Class;
+using MouseWithoutBorders.Localization;
+
+namespace MouseWithoutBorders.Core;
+
+internal readonly struct PerfHistoryPoint
+{
+    internal PerfHistoryPoint(double latencyMs, double sendMaxMs, int rxBacklogFrames, int totalPktPerSec)
+    {
+        LatencyMs = latencyMs;
+        SendMaxMs = sendMaxMs;
+        RxBacklogFrames = rxBacklogFrames;
+        TotalPktPerSec = totalPktPerSec;
+    }
+
+    internal double LatencyMs { get; }
+
+    internal double SendMaxMs { get; }
+
+    internal int RxBacklogFrames { get; }
+
+    internal int TotalPktPerSec { get; }
+}
+
+internal sealed class PeerMetricSnapshot
+{
+    internal string MachineName { get; init; } = string.Empty;
+
+    internal string IpAddress { get; init; } = string.Empty;
+
+    internal bool ClientConnected { get; init; }
+
+    internal bool ServerConnected { get; init; }
+
+    internal int ConnectionCount { get; init; }
+
+    internal double? LastRttMs { get; init; }
+
+    internal double? AvgRttMs { get; init; }
+
+    internal double? MaxRttMs { get; init; }
+
+    internal double? JitterMs { get; init; }
+
+    internal int PingTimeouts { get; init; }
+
+    private readonly string _pingStatus;
+
+    internal string PingStatus
+    {
+        get => _pingStatus ?? Loc.T("检测中", "Probing");
+        init => _pingStatus = value;
+    }
+
+    internal int RxBacklogBytes { get; init; }
+
+    internal int RxBacklogFrames { get; init; }
+
+    internal int MaxRxBacklogBytes { get; init; }
+
+    internal double SendMaxMs { get; init; }
+
+    internal int SendBufferBytes { get; init; }
+
+    internal int ReceiveBufferBytes { get; init; }
+
+    internal string ChannelSummary => (ClientConnected, ServerConnected) switch
+    {
+        (true, true) => Loc.T("双向 C/S", "Duplex C/S"),
+        (true, false) => Loc.T("出站 C", "Out C"),
+        (false, true) => Loc.T("入站 S", "In S"),
+        _ => Loc.T("离线", "Offline"),
+    };
+}
+
+internal sealed class PerformanceSnapshot
+{
+    internal static readonly PerformanceSnapshot Empty = new();
+
+    internal DateTime CapturedAtLocal { get; init; } = DateTime.Now;
+
+    internal double? CurrentRttMs { get; init; }
+
+    internal double? AvgRttMs { get; init; }
+
+    internal double? MaxRttMs { get; init; }
+
+    internal double? JitterMs { get; init; }
+
+    private readonly string _rttStatusText;
+
+    internal string RttStatusText
+    {
+        get => _rttStatusText ?? Loc.T("等待连接", "Waiting");
+        init => _rttStatusText = value;
+    }
+
+    internal int RxBacklogBytes { get; init; }
+
+    internal int RxBacklogFrames { get; init; }
+
+    internal int MaxRxBacklogBytes { get; init; }
+
+    internal int MaxRxBacklogFrames => MaxRxBacklogBytes / PerformanceDiagnostics.WireFrameBytes;
+
+    internal double SendLockWaitMaxMs { get; init; }
+
+    internal double SendAvgMs { get; init; }
+
+    internal double SendMaxMs { get; init; }
+
+    internal long SlowSend5ms { get; init; }
+
+    internal long SlowSend20ms { get; init; }
+
+    internal long SendErrors { get; init; }
+
+    internal double HookAvgMs { get; init; }
+
+    internal double HookMaxMs { get; init; }
+
+    internal bool UsingHookFallback { get; init; }
+
+    internal int TxMousePerSec { get; init; }
+
+    internal int TxKeyPerSec { get; init; }
+
+    internal int TxTotalPerSec { get; init; }
+
+    internal int RxMousePerSec { get; init; }
+
+    internal int RxKeyPerSec { get; init; }
+
+    internal int RxTotalPerSec { get; init; }
+
+    internal int DupSkippedPerSec { get; init; }
+
+    internal ulong InvalidPackages { get; init; }
+
+    internal double WorkingSetMb { get; init; }
+
+    internal int GcGen0 { get; init; }
+
+    internal int GcGen1 { get; init; }
+
+    internal int GcGen2 { get; init; }
+
+    internal string ProcessPriority { get; init; } = "Normal";
+
+    internal IReadOnlyList<PeerMetricSnapshot> Peers { get; init; } = Array.Empty<PeerMetricSnapshot>();
+
+    internal IReadOnlyList<PerfHistoryPoint> History { get; init; } = Array.Empty<PerfHistoryPoint>();
+
+    internal string FormatDiagnosticReport()
+    {
+        var sb = new StringBuilder(1024);
+        sb.AppendLine("========================================");
+        sb.AppendLine(Loc.F("桌无界 性能诊断快照 ({0:yyyy-MM-dd HH:mm:ss})", "Desk without Borders Performance Snapshot ({0:yyyy-MM-dd HH:mm:ss})", CapturedAtLocal));
+        sb.AppendLine("========================================");
+        if (CurrentRttMs.HasValue)
+        {
+            sb.AppendLine(Loc.F(
+                "网络延迟 (RTT): 当前 {0:F1} ms | 均值 {1:F1} ms | 峰值 {2:F1} ms | 抖动 {3:F1} ms",
+                "Latency (RTT):  cur {0:F1} ms | avg {1:F1} ms | peak {2:F1} ms | jitter {3:F1} ms",
+                CurrentRttMs.Value,
+                AvgRttMs ?? CurrentRttMs.Value,
+                MaxRttMs ?? CurrentRttMs.Value,
+                JitterMs ?? 0));
+        }
+        else
+        {
+            sb.AppendLine(Loc.F("网络延迟 (RTT): {0}", "Latency (RTT):  {0}", RttStatusText));
+        }
+
+        sb.AppendLine(Loc.F(
+            "接收堆积 (RX):  当前 {0} 帧 ({1} B) | 峰值 {2} 帧 ({3} B) | 锁等待峰值 {4:F2} ms",
+            "RX Backlog:     cur {0} frames ({1} B) | peak {2} frames ({3} B) | lock wait peak {4:F2} ms",
+            RxBacklogFrames,
+            RxBacklogBytes,
+            MaxRxBacklogFrames,
+            MaxRxBacklogBytes,
+            SendLockWaitMaxMs));
+        sb.AppendLine(Loc.F(
+            "发送耗时 (TX):  均值 {0:F2} ms | 峰值 {1:F2} ms | 慢包>=5ms: {2} | >=20ms: {3} | 发送错误: {4}",
+            "TX Latency:     avg {0:F2} ms | peak {1:F2} ms | slow>=5ms: {2} | >=20ms: {3} | errors: {4}",
+            SendAvgMs,
+            SendMaxMs,
+            SlowSend5ms,
+            SlowSend20ms,
+            SendErrors));
+        sb.AppendLine(Loc.F(
+            "输入钩子:       均值 {0:F2} ms | 峰值 {1:F2} ms | 状态: {2}",
+            "Input Hook:     avg {0:F2} ms | peak {1:F2} ms | mode: {2}",
+            HookAvgMs,
+            HookMaxMs,
+            UsingHookFallback ? Loc.T("钩子回退", "Hook Fallback") : Loc.T("Raw Input 正常", "Raw Input OK")));
+        sb.AppendLine(Loc.F(
+            "收发速率:       TX {0}/s (鼠标 {1}, 键盘 {2}) | RX {3}/s (鼠标 {4}, 键盘 {5}) | 去重 {6}/s | 无效包 {7}",
+            "Throughput:     TX {0}/s (mouse {1}, key {2}) | RX {3}/s (mouse {4}, key {5}) | dup {6}/s | invalid {7}",
+            TxTotalPerSec,
+            TxMousePerSec,
+            TxKeyPerSec,
+            RxTotalPerSec,
+            RxMousePerSec,
+            RxKeyPerSec,
+            DupSkippedPerSec,
+            InvalidPackages));
+        sb.AppendLine(Loc.F(
+            "进程状态:       内存 {0:F1} MB | GC G0={1} G1={2} G2={3} | 优先级 {4}",
+            "Process:        mem {0:F1} MB | GC G0={1} G1={2} G2={3} | priority {4}",
+            WorkingSetMb,
+            GcGen0,
+            GcGen1,
+            GcGen2,
+            ProcessPriority));
+
+        if (Peers.Count > 0)
+        {
+            sb.AppendLine("----------------------------------------");
+            sb.AppendLine(Loc.T("连接设备明细:", "Connected Peers:"));
+            foreach (PeerMetricSnapshot peer in Peers)
+            {
+                string rtt = peer.LastRttMs.HasValue
+                    ? Loc.F("{0:F1}ms (峰值 {1:F1}ms, 抖动 {2:F1}ms)", "{0:F1}ms (peak {1:F1}ms, jitter {2:F1}ms)", peer.LastRttMs.Value, peer.MaxRttMs ?? peer.LastRttMs.Value, peer.JitterMs ?? 0)
+                    : peer.PingStatus;
+                sb.AppendLine(Loc.F(
+                    "  - {0} ({1}) [{2}] RTT={3} | RX堆积={4}帧({5}B) 峰值={6}B | 发送峰值={7:F2}ms | 缓冲={8}KB/{9}KB",
+                    "  - {0} ({1}) [{2}] RTT={3} | RX={4}fr({5}B) peak={6}B | TX peak={7:F2}ms | buf={8}KB/{9}KB",
+                    peer.MachineName,
+                    string.IsNullOrWhiteSpace(peer.IpAddress) ? Loc.T("未知IP", "Unknown IP") : peer.IpAddress,
+                    peer.ChannelSummary,
+                    rtt,
+                    peer.RxBacklogFrames,
+                    peer.RxBacklogBytes,
+                    peer.MaxRxBacklogBytes,
+                    peer.SendMaxMs,
+                    peer.SendBufferBytes / 1024,
+                    peer.ReceiveBufferBytes / 1024));
+            }
+        }
+
+        sb.AppendLine("========================================");
+        return sb.ToString();
+    }
+}
+
+internal static class PerformanceDiagnostics
+{
+    internal const int WireFrameBytes = 50; // Header (2B) + Payload (32B) + AES-GCM Tag (16B)
+    private const int HistoryCapacity = 60;
+    private const int PingTimeoutMs = 800;
+
+    private static readonly object LifecycleLock = new();
+    private static readonly object HistoryLock = new();
+    private static readonly ConcurrentDictionary<string, PeerAccumulator> PeerStats = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly List<PerfHistoryPoint> HistoryBuffer = new(HistoryCapacity);
+
+    private static volatile bool _enabled;
+    private static CancellationTokenSource _samplerCts;
+    private static PerformanceSnapshot _latestSnapshot = PerformanceSnapshot.Empty;
+    private static PerformanceSnapshot _previewOverride;
+
+    // Hot-path atomic accumulators (Stopwatch ticks).
+    private static long _sendCount;
+    private static long _sendTicksSum;
+    private static long _sendTicksMax;
+    private static long _lockWaitTicksMax;
+    private static long _slowSend5ms;
+    private static long _slowSend20ms;
+    private static long _sendErrors;
+
+    private static long _rxBacklogMaxBytes;
+
+    private static long _hookCount;
+    private static long _hookTicksSum;
+    private static long _hookTicksMax;
+
+    // Previous second counters for delta calculation.
+    private static ulong _prevTxMouse;
+    private static ulong _prevTxKey;
+    private static ulong _prevTxTotal;
+    private static ulong _prevRxMouse;
+    private static ulong _prevRxKey;
+    private static ulong _prevRxTotal;
+    private static long _prevDupSkipped;
+    private static long _lastDeltaTick;
+
+    internal static bool Enabled => _enabled;
+
+    internal static void SetEnabled(bool enabled)
+    {
+        if (_enabled == enabled)
+        {
+            return;
+        }
+
+        CancellationTokenSource toStop = null;
+        CancellationTokenSource toStart = null;
+
+        lock (LifecycleLock)
+        {
+            if (_enabled == enabled)
+            {
+                return;
+            }
+
+            _enabled = enabled;
+            if (enabled)
+            {
+                _prevTxMouse = Package.PackageSent.Mouse;
+                _prevTxKey = Package.PackageSent.Keyboard;
+                _prevTxTotal = GetTotalSent();
+                _prevRxMouse = Package.PackageReceived.Mouse;
+                _prevRxKey = Package.PackageReceived.Keyboard;
+                _prevRxTotal = GetTotalReceived();
+                _prevDupSkipped = Interlocked.Read(ref Receiver.skippedPackageCount);
+                _lastDeltaTick = Environment.TickCount64;
+
+                toStart = new CancellationTokenSource();
+                _samplerCts = toStart;
+            }
+            else
+            {
+                toStop = _samplerCts;
+                _samplerCts = null;
+            }
+        }
+
+        if (toStop != null)
+        {
+            try
+            {
+                toStop.Cancel();
+            }
+            catch
+            {
+                // Ignored on shutdown.
+            }
+
+            toStop.Dispose();
+        }
+
+        if (toStart != null)
+        {
+            _ = Task.Run(() => SamplerLoopAsync(toStart.Token));
+        }
+    }
+
+    internal static PerformanceSnapshot GetSnapshot()
+    {
+        PerformanceSnapshot preview = Volatile.Read(ref _previewOverride);
+        if (preview != null)
+        {
+            return preview;
+        }
+
+        return Volatile.Read(ref _latestSnapshot) ?? PerformanceSnapshot.Empty;
+    }
+
+    internal static void InjectTestSnapshotForPreview(PerformanceSnapshot snapshot)
+    {
+        Volatile.Write(ref _previewOverride, snapshot);
+    }
+
+    internal static void ResetPeaks()
+    {
+        Interlocked.Exchange(ref _sendCount, 0);
+        Interlocked.Exchange(ref _sendTicksSum, 0);
+        Interlocked.Exchange(ref _sendTicksMax, 0);
+        Interlocked.Exchange(ref _lockWaitTicksMax, 0);
+        Interlocked.Exchange(ref _slowSend5ms, 0);
+        Interlocked.Exchange(ref _slowSend20ms, 0);
+        Interlocked.Exchange(ref _sendErrors, 0);
+        Interlocked.Exchange(ref _rxBacklogMaxBytes, 0);
+        Interlocked.Exchange(ref _hookCount, 0);
+        Interlocked.Exchange(ref _hookTicksSum, 0);
+        Interlocked.Exchange(ref _hookTicksMax, 0);
+
+        foreach (PeerAccumulator peer in PeerStats.Values)
+        {
+            peer.ResetPeaks();
+        }
+
+        lock (HistoryLock)
+        {
+            HistoryBuffer.Clear();
+        }
+    }
+
+    internal static void RecordTcpSend(string machineName, long elapsedTicks, long lockWaitTicks, bool success)
+    {
+        if (!_enabled)
+        {
+            return;
+        }
+
+        if (elapsedTicks < 0)
+        {
+            elapsedTicks = 0;
+        }
+
+        if (lockWaitTicks < 0)
+        {
+            lockWaitTicks = 0;
+        }
+
+        Interlocked.Increment(ref _sendCount);
+        Interlocked.Add(ref _sendTicksSum, elapsedTicks);
+        UpdateMax(ref _sendTicksMax, elapsedTicks);
+        UpdateMax(ref _lockWaitTicksMax, lockWaitTicks);
+
+        double elapsedMs = TicksToMs(elapsedTicks);
+        if (elapsedMs >= 20.0)
+        {
+            Interlocked.Increment(ref _slowSend20ms);
+            Interlocked.Increment(ref _slowSend5ms);
+        }
+        else if (elapsedMs >= 5.0)
+        {
+            Interlocked.Increment(ref _slowSend5ms);
+        }
+
+        if (!success)
+        {
+            Interlocked.Increment(ref _sendErrors);
+        }
+
+        if (!string.IsNullOrWhiteSpace(machineName))
+        {
+            PeerAccumulator acc = PeerStats.GetOrAdd(machineName.Trim(), static _ => new PeerAccumulator());
+            UpdateMax(ref acc.SendTicksMax, elapsedTicks);
+        }
+    }
+
+    internal static void RecordRxSample(string machineName, int availableBytes)
+    {
+        if (!_enabled || availableBytes < 0)
+        {
+            return;
+        }
+
+        UpdateMax(ref _rxBacklogMaxBytes, availableBytes);
+        if (!string.IsNullOrWhiteSpace(machineName))
+        {
+            PeerAccumulator acc = PeerStats.GetOrAdd(machineName.Trim(), static _ => new PeerAccumulator());
+            UpdateMax(ref acc.MaxRxBacklogBytes, availableBytes);
+        }
+    }
+
+    internal static void RecordHookCallback(long elapsedTicks)
+    {
+        if (!_enabled)
+        {
+            return;
+        }
+
+        if (elapsedTicks < 0)
+        {
+            elapsedTicks = 0;
+        }
+
+        Interlocked.Increment(ref _hookCount);
+        Interlocked.Add(ref _hookTicksSum, elapsedTicks);
+        UpdateMax(ref _hookTicksMax, elapsedTicks);
+    }
+
+    private static async Task SamplerLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await SampleOnceAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogDebug($"PerformanceDiagnostics sample error: {ex.Message}");
+            }
+
+            try
+            {
+                await Task.Delay(1000, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private static async Task SampleOnceAsync(CancellationToken ct)
+    {
+        var peerSamples = new Dictionary<string, SocketGroupSample>(StringComparer.OrdinalIgnoreCase);
+
+        SocketStuff sk = Common.Sk;
+        if (sk != null)
+        {
+            lock (sk.TcpSocketsLock)
+            {
+                if (sk.TcpSockets != null)
+                {
+                    foreach (TcpSk t in sk.TcpSockets)
+                    {
+                        if (t == null || t.IsRetired || t.Status != SocketStatus.Connected || string.IsNullOrWhiteSpace(t.MachineName))
+                        {
+                            continue;
+                        }
+
+                        string name = t.MachineName.Trim();
+                        if (!peerSamples.TryGetValue(name, out SocketGroupSample group))
+                        {
+                            group = new SocketGroupSample { MachineName = name };
+                            peerSamples[name] = group;
+                        }
+
+                        group.ConnectionCount++;
+                        if (t.IsClient)
+                        {
+                            group.ClientConnected = true;
+                        }
+                        else
+                        {
+                            group.ServerConnected = true;
+                        }
+
+                        IPAddress addr = t.Address;
+                        int available = 0;
+                        int sendBuf = 0;
+                        int recvBuf = 0;
+                        try
+                        {
+                            var sock = t.BackingSocket;
+                            if (sock != null)
+                            {
+                                addr ??= (sock.RemoteEndPoint as IPEndPoint)?.Address;
+                                available = sock.Available;
+                                sendBuf = sock.SendBufferSize;
+                                recvBuf = sock.ReceiveBufferSize;
+                            }
+                        }
+                        catch
+                        {
+                            // Socket may close concurrently.
+                        }
+
+                        group.IpAddress ??= SocketStuff.NormalizePeerAddress(addr);
+                        group.RxBacklogBytes += Math.Max(0, available);
+                        group.SendBufferBytes = Math.Max(group.SendBufferBytes, sendBuf);
+                        group.ReceiveBufferBytes = Math.Max(group.ReceiveBufferBytes, recvBuf);
+                    }
+                }
+            }
+        }
+
+        // Update RX peaks outside lock and ping distinct connected peers in parallel.
+        var pingTasks = new List<Task>();
+        foreach (SocketGroupSample group in peerSamples.Values)
+        {
+            PeerAccumulator acc = PeerStats.GetOrAdd(group.MachineName, static _ => new PeerAccumulator());
+            UpdateMax(ref acc.MaxRxBacklogBytes, group.RxBacklogBytes);
+            UpdateMax(ref _rxBacklogMaxBytes, group.RxBacklogBytes);
+
+            if (group.IpAddress != null)
+            {
+                pingTasks.Add(PingPeerAsync(group.IpAddress, acc, ct));
+            }
+        }
+
+        if (pingTasks.Count > 0)
+        {
+            await Task.WhenAll(pingTasks).ConfigureAwait(false);
+        }
+
+        if (ct.IsCancellationRequested)
+        {
+            return;
+        }
+
+        // Build per-peer snapshots.
+        var peerSnapshots = new List<PeerMetricSnapshot>(peerSamples.Count);
+        double? bestCurrentRtt = null;
+        double? bestAvgRtt = null;
+        double? bestMaxRtt = null;
+        double? bestJitter = null;
+        int totalRxBacklog = 0;
+        bool anyIcmpBlocked = false;
+
+        foreach (SocketGroupSample group in peerSamples.Values.OrderBy(p => p.MachineName, StringComparer.OrdinalIgnoreCase))
+        {
+            PeerAccumulator acc = PeerStats.GetOrAdd(group.MachineName, static _ => new PeerAccumulator());
+            PingSnapshot pingSnap = acc.GetPingSnapshot();
+
+            totalRxBacklog += group.RxBacklogBytes;
+            if (pingSnap.LastRttMs.HasValue)
+            {
+                if (!bestCurrentRtt.HasValue || pingSnap.LastRttMs.Value > bestCurrentRtt.Value)
+                {
+                    bestCurrentRtt = pingSnap.LastRttMs.Value;
+                    bestAvgRtt = pingSnap.AvgRttMs;
+                    bestMaxRtt = pingSnap.MaxRttMs;
+                    bestJitter = pingSnap.JitterMs;
+                }
+            }
+            else if (pingSnap.IsIcmpRestricted)
+            {
+                anyIcmpBlocked = true;
+            }
+
+            peerSnapshots.Add(new PeerMetricSnapshot
+            {
+                MachineName = group.MachineName,
+                IpAddress = group.IpAddress?.ToString() ?? string.Empty,
+                ClientConnected = group.ClientConnected,
+                ServerConnected = group.ServerConnected,
+                ConnectionCount = group.ConnectionCount,
+                LastRttMs = pingSnap.LastRttMs,
+                AvgRttMs = pingSnap.AvgRttMs,
+                MaxRttMs = pingSnap.MaxRttMs,
+                JitterMs = pingSnap.JitterMs,
+                PingTimeouts = pingSnap.Timeouts,
+                PingStatus = pingSnap.Status,
+                RxBacklogBytes = group.RxBacklogBytes,
+                RxBacklogFrames = group.RxBacklogBytes / WireFrameBytes,
+                MaxRxBacklogBytes = (int)Math.Min(int.MaxValue, Interlocked.Read(ref acc.MaxRxBacklogBytes)),
+                SendMaxMs = TicksToMs(Interlocked.Read(ref acc.SendTicksMax)),
+                SendBufferBytes = group.SendBufferBytes,
+                ReceiveBufferBytes = group.ReceiveBufferBytes,
+            });
+        }
+
+        // Throughput deltas.
+        long nowTick = Environment.TickCount64;
+        double elapsedSec = Math.Max(0.25, (nowTick - _lastDeltaTick) / 1000.0);
+        _lastDeltaTick = nowTick;
+
+        ulong curTxMouse = Package.PackageSent.Mouse;
+        ulong curTxKey = Package.PackageSent.Keyboard;
+        ulong curTxTotal = GetTotalSent();
+        ulong curRxMouse = Package.PackageReceived.Mouse;
+        ulong curRxKey = Package.PackageReceived.Keyboard;
+        ulong curRxTotal = GetTotalReceived();
+        long curDupSkipped = Interlocked.Read(ref Receiver.skippedPackageCount);
+
+        int txMouseRate = DeltaRate(curTxMouse, ref _prevTxMouse, elapsedSec);
+        int txKeyRate = DeltaRate(curTxKey, ref _prevTxKey, elapsedSec);
+        int txTotalRate = DeltaRate(curTxTotal, ref _prevTxTotal, elapsedSec);
+        int rxMouseRate = DeltaRate(curRxMouse, ref _prevRxMouse, elapsedSec);
+        int rxKeyRate = DeltaRate(curRxKey, ref _prevRxKey, elapsedSec);
+        int rxTotalRate = DeltaRate(curRxTotal, ref _prevRxTotal, elapsedSec);
+        int dupRate = (int)Math.Max(0, Math.Round((curDupSkipped - _prevDupSkipped) / elapsedSec));
+        _prevDupSkipped = curDupSkipped;
+
+        long sendCount = Interlocked.Read(ref _sendCount);
+        long sendSum = Interlocked.Read(ref _sendTicksSum);
+        double sendAvgMs = sendCount > 0 ? TicksToMs(sendSum) / sendCount : 0;
+        double sendMaxMs = TicksToMs(Interlocked.Read(ref _sendTicksMax));
+        double lockWaitMaxMs = TicksToMs(Interlocked.Read(ref _lockWaitTicksMax));
+
+        long hookCount = Interlocked.Read(ref _hookCount);
+        long hookSum = Interlocked.Read(ref _hookTicksSum);
+        double hookAvgMs = hookCount > 0 ? TicksToMs(hookSum) / hookCount : 0;
+        double hookMaxMs = TicksToMs(Interlocked.Read(ref _hookTicksMax));
+
+        int totalRxFrames = totalRxBacklog / WireFrameBytes;
+        double chartLatencyMs = bestCurrentRtt ?? sendMaxMs;
+
+        PerfHistoryPoint[] historyCopy;
+        lock (HistoryLock)
+        {
+            if (HistoryBuffer.Count >= HistoryCapacity)
+            {
+                HistoryBuffer.RemoveAt(0);
+            }
+
+            HistoryBuffer.Add(new PerfHistoryPoint(chartLatencyMs, sendMaxMs, totalRxFrames, txTotalRate + rxTotalRate));
+            historyCopy = HistoryBuffer.ToArray();
+        }
+
+        double workingSetMb = 0;
+        string priorityText = "Normal";
+        try
+        {
+            using var proc = Process.GetCurrentProcess();
+            workingSetMb = proc.WorkingSet64 / (1024.0 * 1024.0);
+            priorityText = proc.PriorityClass.ToString();
+        }
+        catch
+        {
+            // Ignore transient process inspection error.
+        }
+
+        string rttStatusText = bestCurrentRtt.HasValue
+            ? Loc.T("正常", "OK")
+            : peerSnapshots.Count == 0
+                ? Loc.T("等待设备连接", "Waiting for peers")
+                : anyIcmpBlocked
+                    ? Loc.T("ICMP 受限 (显示发送耗时)", "ICMP restricted (showing TX)")
+                    : Loc.T("检测中...", "Probing...");
+
+        var snapshot = new PerformanceSnapshot
+        {
+            CapturedAtLocal = DateTime.Now,
+            CurrentRttMs = bestCurrentRtt,
+            AvgRttMs = bestAvgRtt,
+            MaxRttMs = bestMaxRtt,
+            JitterMs = bestJitter,
+            RttStatusText = rttStatusText,
+            RxBacklogBytes = totalRxBacklog,
+            RxBacklogFrames = totalRxFrames,
+            MaxRxBacklogBytes = (int)Math.Min(int.MaxValue, Interlocked.Read(ref _rxBacklogMaxBytes)),
+            SendLockWaitMaxMs = lockWaitMaxMs,
+            SendAvgMs = sendAvgMs,
+            SendMaxMs = sendMaxMs,
+            SlowSend5ms = Interlocked.Read(ref _slowSend5ms),
+            SlowSend20ms = Interlocked.Read(ref _slowSend20ms),
+            SendErrors = Interlocked.Read(ref _sendErrors),
+            HookAvgMs = hookAvgMs,
+            HookMaxMs = hookMaxMs,
+            UsingHookFallback = Common.Hook?.IsUsingHookDeltaFallback ?? false,
+            TxMousePerSec = txMouseRate,
+            TxKeyPerSec = txKeyRate,
+            TxTotalPerSec = txTotalRate,
+            RxMousePerSec = rxMouseRate,
+            RxKeyPerSec = rxKeyRate,
+            RxTotalPerSec = rxTotalRate,
+            DupSkippedPerSec = dupRate,
+            InvalidPackages = Event.InvalidPackageCount,
+            WorkingSetMb = workingSetMb,
+            GcGen0 = GC.CollectionCount(0),
+            GcGen1 = GC.CollectionCount(1),
+            GcGen2 = GC.CollectionCount(2),
+            ProcessPriority = priorityText,
+            Peers = peerSnapshots,
+            History = historyCopy,
+        };
+
+        Volatile.Write(ref _latestSnapshot, snapshot);
+    }
+
+    private static async Task PingPeerAsync(IPAddress ip, PeerAccumulator acc, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || ip == null)
+        {
+            return;
+        }
+
+        try
+        {
+            using var ping = new Ping();
+            PingReply reply = await ping.SendPingAsync(ip, PingTimeoutMs).ConfigureAwait(false);
+            if (reply.Status == IPStatus.Success)
+            {
+                acc.RecordPingSuccess(reply.RoundtripTime);
+            }
+            else
+            {
+                acc.RecordPingFailure();
+            }
+        }
+        catch
+        {
+            acc.RecordPingFailure();
+        }
+    }
+
+    private static ulong GetTotalSent()
+    {
+        PackageMonitor m = Package.PackageSent;
+        return m.Mouse + m.Keyboard + m.Heartbeat + m.Hello + m.ByeBye + m.Matrix +
+               m.ClipboardText + m.ClipboardImage + m.Clipboard + m.ClipboardDragDrop +
+               m.ClipboardDragDropEnd + m.ClipboardAsk + m.ExplorerDragDrop;
+    }
+
+    private static ulong GetTotalReceived()
+    {
+        PackageMonitor m = Package.PackageReceived;
+        return m.Mouse + m.Keyboard + m.Heartbeat + m.Hello + m.ByeBye + m.Matrix +
+               m.ClipboardText + m.ClipboardImage + m.Clipboard + m.ClipboardDragDrop +
+               m.ClipboardDragDropEnd + m.ClipboardAsk + m.ExplorerDragDrop;
+    }
+
+    private static int DeltaRate(ulong current, ref ulong previous, double elapsedSec)
+    {
+        ulong delta = current >= previous ? current - previous : 0;
+        previous = current;
+        return (int)Math.Min(int.MaxValue, Math.Round(delta / elapsedSec));
+    }
+
+    private static double TicksToMs(long ticks)
+    {
+        return ticks * 1000.0 / Stopwatch.Frequency;
+    }
+
+    private static void UpdateMax(ref long target, long value)
+    {
+        while (true)
+        {
+            long current = Volatile.Read(ref target);
+            if (value <= current)
+            {
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref target, value, current) == current)
+            {
+                return;
+            }
+        }
+    }
+
+    private sealed class SocketGroupSample
+    {
+        internal string MachineName { get; init; }
+
+        internal IPAddress IpAddress { get; set; }
+
+        internal bool ClientConnected { get; set; }
+
+        internal bool ServerConnected { get; set; }
+
+        internal int ConnectionCount { get; set; }
+
+        internal int RxBacklogBytes { get; set; }
+
+        internal int SendBufferBytes { get; set; }
+
+        internal int ReceiveBufferBytes { get; set; }
+    }
+
+    private readonly struct PingSnapshot
+    {
+        internal double? LastRttMs { get; init; }
+
+        internal double? AvgRttMs { get; init; }
+
+        internal double? MaxRttMs { get; init; }
+
+        internal double? JitterMs { get; init; }
+
+        internal int Timeouts { get; init; }
+
+        internal string Status { get; init; }
+
+        internal bool IsIcmpRestricted { get; init; }
+    }
+
+    private sealed class PeerAccumulator
+    {
+        private readonly object _pingLock = new();
+        private double? _lastRtt;
+        private double? _avgRtt;
+        private double? _maxRtt;
+        private double? _jitter;
+        private int _consecutiveFailures;
+        private int _totalTimeouts;
+
+        internal long SendTicksMax;
+        internal long MaxRxBacklogBytes;
+
+        internal void RecordPingSuccess(double rttMs)
+        {
+            lock (_pingLock)
+            {
+                if (_lastRtt.HasValue)
+                {
+                    double diff = Math.Abs(rttMs - _lastRtt.Value);
+                    _jitter = _jitter.HasValue ? (_jitter.Value * 0.75) + (diff * 0.25) : diff;
+                }
+                else
+                {
+                    _jitter = 0;
+                }
+
+                _lastRtt = rttMs;
+                _avgRtt = _avgRtt.HasValue ? (_avgRtt.Value * 0.8) + (rttMs * 0.2) : rttMs;
+                _maxRtt = _maxRtt.HasValue ? Math.Max(_maxRtt.Value, rttMs) : rttMs;
+                _consecutiveFailures = 0;
+            }
+        }
+
+        internal void RecordPingFailure()
+        {
+            lock (_pingLock)
+            {
+                _consecutiveFailures++;
+                _totalTimeouts++;
+            }
+        }
+
+        internal PingSnapshot GetPingSnapshot()
+        {
+            lock (_pingLock)
+            {
+                if (_consecutiveFailures >= 2)
+                {
+                    return new PingSnapshot
+                    {
+                        LastRttMs = null,
+                        AvgRttMs = _avgRtt,
+                        MaxRttMs = _maxRtt,
+                        JitterMs = _jitter,
+                        Timeouts = _totalTimeouts,
+                        Status = Loc.T("ICMP 受限", "ICMP restricted"),
+                        IsIcmpRestricted = true,
+                    };
+                }
+
+                return new PingSnapshot
+                {
+                    LastRttMs = _lastRtt,
+                    AvgRttMs = _avgRtt,
+                    MaxRttMs = _maxRtt,
+                    JitterMs = _jitter,
+                    Timeouts = _totalTimeouts,
+                    Status = _lastRtt.HasValue ? Loc.T("正常", "OK") : Loc.T("检测中", "Probing"),
+                };
+            }
+        }
+
+        internal void ResetPeaks()
+        {
+            Interlocked.Exchange(ref SendTicksMax, 0);
+            Interlocked.Exchange(ref MaxRxBacklogBytes, 0);
+            lock (_pingLock)
+            {
+                _maxRtt = _lastRtt;
+                _jitter = _lastRtt.HasValue ? 0 : null;
+                _totalTimeouts = 0;
+            }
+        }
+    }
+}

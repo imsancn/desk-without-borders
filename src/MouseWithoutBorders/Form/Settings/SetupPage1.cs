@@ -9,6 +9,7 @@ using System.Windows.Forms;
 
 using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
@@ -31,11 +32,7 @@ namespace MouseWithoutBorders
         {
             InitializeComponent();
 
-            if (!Setting.Values.FirstRun)
-            {
-                skipToMainButton.Text = "关闭向导";
-            }
-
+            ApplyLanguage();
             TargetIpField.Text = restorePreviousTarget ? (_lastTargetHost ?? string.Empty) : string.Empty;
             UpdateTargetValidation();
             RefreshLocalInfo();
@@ -72,6 +69,25 @@ namespace MouseWithoutBorders
             RefreshLocalInfo();
         }
 
+        internal override void ApplyLanguage()
+        {
+            base.ApplyLanguage();
+            titleLabel.Text = Loc.T("快速配对电脑", "Quick Pair PC");
+            subtitleLabel.Text = Loc.T("输入对方局域网 IP 即可配对，无需复制安全密钥", "Enter the peer's LAN IP to pair without copying keys");
+            localInfoCaptionLabel.Text = Loc.T("本机信息（可告知对方用于发起配对）", "This PC (share with peer to pair)");
+            targetCaptionLabel.Text = Loc.T("输入对方电脑的局域网 IP 地址主动配对", "Enter peer PC's LAN IP address to pair");
+            TargetIpField.PlaceholderText = Loc.T("例如：192.168.1.108 或对方电脑名称", "e.g., 192.168.1.108 or PC name");
+            StartPairButton.Text = Loc.T("发起配对请求", "Start Pairing");
+            otherCaptionLabel.Text = Loc.T("其他方式（手动密钥 / 兼容其他版本）：", "Other methods (manual key):");
+            showKeyButton.Text = Loc.T("显示本机密钥", "Show Local Key");
+            inputKeyButton.Text = Loc.T("输入密钥连接", "Enter Key");
+            skipToMainButton.Text = Setting.Values.FirstRun
+                ? Loc.T("稍后进入主界面", "Skip for Now")
+                : Loc.T("关闭向导", "Close Wizard");
+            UpdateTargetValidation();
+            RefreshLocalInfo();
+        }
+
         private void StatusTimerTick(object sender, EventArgs e)
         {
             if (IsDisposed)
@@ -90,35 +106,35 @@ namespace MouseWithoutBorders
         private void RefreshLocalInfo()
         {
             string localName = (Common.MachineName ?? Environment.MachineName).Trim();
-            localNameLabel.Text = $"电脑名称：{localName}";
+            localNameLabel.Text = Loc.F("电脑名称：{0}", "PC Name: {0}", localName);
 
             var ips = SocketStuff.GetLocalIPv4Addresses();
             if (ips.Count > 0)
             {
                 _primaryIp = ips[0].ToString();
-                localIpLabel.Text = $"局域网 IP：{string.Join(" / ", ips.Select(ip => ip.ToString()))}";
+                localIpLabel.Text = Loc.F("局域网 IP：{0}", "LAN IP: {0}", string.Join(" / ", ips.Select(ip => ip.ToString())));
                 SetLabelRole(localIpLabel, WizardLabelRole.Accent);
                 copyIpButton.Enabled = true;
             }
             else
             {
                 _primaryIp = null;
-                localIpLabel.Text = "局域网 IP：未检测到可用 IPv4";
+                localIpLabel.Text = Loc.T("局域网 IP：未检测到可用 IPv4", "LAN IP: No IPv4 detected");
                 SetLabelRole(localIpLabel, WizardLabelRole.Warn);
                 copyIpButton.Enabled = false;
             }
 
-            copyIpButton.Text = _copyFeedbackTicks > 0 ? "✓ 已复制" : "复制 IP";
+            copyIpButton.Text = _copyFeedbackTicks > 0 ? Loc.T("✓ 已复制", "✓ Copied") : Loc.T("复制 IP", "Copy IP");
 
             int port = Setting.Values.TcpPort + 1;
             if (Common.Sk != null)
             {
-                listeningStatusLabel.Text = $"● 监听 {port}";
+                listeningStatusLabel.Text = Loc.F("● 监听 {0}", "● Listening {0}", port);
                 SetLabelRole(listeningStatusLabel, WizardLabelRole.Success);
             }
             else
             {
-                listeningStatusLabel.Text = "○ 启动中...";
+                listeningStatusLabel.Text = Loc.T("○ 启动中...", "○ Starting...");
                 SetLabelRole(listeningStatusLabel, WizardLabelRole.Warn);
             }
         }
@@ -147,7 +163,7 @@ namespace MouseWithoutBorders
             {
                 StartPairButton.Enabled = false;
                 SetLabelRole(IpHintLabel, WizardLabelRole.Muted);
-                IpHintLabel.Text = "也可填写对方电脑名称，按回车或点击按钮发起配对";
+                IpHintLabel.Text = Loc.T("也可填写对方电脑名称，按回车或点击按钮发起配对", "You can also enter a PC name, then press Enter or click Start Pairing");
                 return;
             }
 
@@ -155,7 +171,7 @@ namespace MouseWithoutBorders
             {
                 StartPairButton.Enabled = true;
                 SetLabelRole(IpHintLabel, WizardLabelRole.Success);
-                IpHintLabel.Text = "✓ 格式有效，点击发起配对后双方屏幕将显示 6 位验证码";
+                IpHintLabel.Text = Loc.T("✓ 格式有效，点击发起配对后双方屏幕将显示 6 位验证码", "✓ Valid format. Both screens will show a 6-digit verification code");
             }
             else
             {
@@ -195,7 +211,7 @@ namespace MouseWithoutBorders
             {
                 System.Windows.Forms.Clipboard.SetText(_primaryIp);
                 _copyFeedbackTicks = 2;
-                copyIpButton.Text = "✓ 已复制";
+                copyIpButton.Text = Loc.T("✓ 已复制", "✓ Copied");
             }
             catch (Exception ex)
             {

@@ -69,7 +69,7 @@
             this.labelProductName.Name = "labelProductName";
             this.labelProductName.Size = new System.Drawing.Size(372, 28);
             this.labelProductName.TabIndex = 0;
-            this.labelProductName.Text = "桌无界 (Desk without Borders)";
+            this.labelProductName.Text = "Desk without Borders";
             this.labelProductName.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             //
             // labelVersion
@@ -126,7 +126,7 @@
             this.labelContributorsTitle.Name = "labelContributorsTitle";
             this.labelContributorsTitle.Size = new System.Drawing.Size(448, 22);
             this.labelContributorsTitle.TabIndex = 0;
-            this.labelContributorsTitle.Text = "贡献者与说明";
+            this.labelContributorsTitle.Text = "Contributors & Notes";
             this.labelContributorsTitle.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             //
             // labelCopyright
@@ -167,7 +167,7 @@
             this.okButton.Name = "okButton";
             this.okButton.Size = new System.Drawing.Size(100, 36);
             this.okButton.TabIndex = 2;
-            this.okButton.Text = "确定";
+            this.okButton.Text = "OK";
             this.okButton.Variant = MouseWithoutBorders.Controls.Fluent.FluentButtonVariant.Primary;
             //
             // FrmAbout
@@ -188,7 +188,7 @@
             this.Opacity = 1D;
             this.ShowInTaskbar = false;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "关于 桌无界";
+            this.Text = "About Desk without Borders";
             this.TopMost = true;
             this.FormClosed += new System.Windows.Forms.FormClosedEventHandler(this.FrmAbout_FormClosed);
             this.heroCard.ResumeLayout(false);

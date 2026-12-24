@@ -11,17 +11,18 @@ using System.Windows.Forms;
 using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
 {
     public partial class SetupPage3a : SettingsFormPage
     {
-        private readonly string[] _messages =
+        private static string[] GetFeatureMessages() => new[]
         {
-            "跨屏幕复制与粘贴",
-            "跨屏幕拖拽传输文件",
-            "跨屏幕共享键盘",
+            Loc.T("跨屏幕复制与粘贴", "Copy and paste across screens"),
+            Loc.T("跨屏幕拖拽传输文件", "Drag and drop files across screens"),
+            Loc.T("跨屏幕共享键盘", "Share your keyboard across screens"),
         };
 
         private readonly int[] _timing = { 1200, 1200, 2000 };
@@ -31,6 +32,7 @@ namespace MouseWithoutBorders
         private readonly string _targetHost;
 
         private int _animationFrame;
+        private int _lastElapsedSec;
         private int _pollTicks;
         private bool _transitioned;
         private bool _startedConnect;
@@ -51,14 +53,7 @@ namespace MouseWithoutBorders
             InitializeComponent();
             BackButtonVisible = true;
 
-            if (!string.IsNullOrEmpty(_targetHost))
-            {
-                TargetLabel.Text = $"目标服务端：{_targetHost}";
-            }
-            else
-            {
-                TargetLabel.Text = "正在与服务端建立加密连接";
-            }
+            ApplyLanguage();
 
             _animationTimer = new Timer { Interval = 1200 };
             _animationTimer.Tick += AnimationTimerTick;
@@ -72,7 +67,29 @@ namespace MouseWithoutBorders
 
         protected override SettingsFormPage CreateBackPage()
         {
-            return new SetupPage2ab("已取消连接，请确认服务端信息后重试。");
+            return new SetupPage2ab(Loc.T("已取消连接，请确认服务端信息后重试。", "Connection canceled. Verify the server details and try again."));
+        }
+
+        internal override void ApplyLanguage()
+        {
+            base.ApplyLanguage();
+            titleLabel.Text = Loc.T("正在连接服务端", "Connecting to Server");
+            TargetLabel.Text = !string.IsNullOrEmpty(_targetHost)
+                ? Loc.F("目标服务端：{0}", "Target Server: {0}", _targetHost)
+                : Loc.T("正在与服务端建立加密连接", "Establishing an encrypted connection");
+            featureCaptionLabel.Text = Loc.T("连接成功后即可使用", "Available once connected");
+            labelStatus.Text = FormatConnectingStatus();
+            elapsedLabel.Text = Loc.F("已用时 {0}s / 12s", "Elapsed {0}s / 12s", _lastElapsedSec);
+            string[] msgs = GetFeatureMessages();
+            MessageLabel.Text = Loc.F("连接成功后即可使用：{0}", "Ready when connected: {0}", msgs[featureStrip.ActiveIndex]);
+            featureStrip.Invalidate();
+        }
+
+        private string FormatConnectingStatus()
+        {
+            return !string.IsNullOrEmpty(_targetHost)
+                ? Loc.F("正在连接服务端「{0}」...", "Connecting to server \"{0}\"...", _targetHost)
+                : Loc.T("正在连接服务端...", "Connecting to server...");
         }
 
         private void ShowStatus(string status)
@@ -100,8 +117,9 @@ namespace MouseWithoutBorders
             _animationTimer.Start();
             _pulseTimer.Start();
 
-            ShowStatus($"正在连接服务端{(!string.IsNullOrEmpty(_targetHost) ? $"「{_targetHost}」" : string.Empty)}...");
-            elapsedLabel.Text = "已用时 0s / 12s";
+            ShowStatus(FormatConnectingStatus());
+            _lastElapsedSec = 0;
+            elapsedLabel.Text = Loc.F("已用时 {0}s / 12s", "Elapsed {0}s / 12s", 0);
 
             // Let the UI paint before reopening sockets.
             BeginInvoke(new MethodInvoker(StartConnectionAttempt));
@@ -138,8 +156,8 @@ namespace MouseWithoutBorders
                 _animationTimer.Stop();
                 _pulseTimer.Stop();
 
-                ShowStatus($"已连接：{connectedSocket.MachineName}");
-                elapsedLabel.Text = "加密连接建立成功";
+                ShowStatus(Loc.F("已连接：{0}", "Connected: {0}", connectedSocket.MachineName));
+                elapsedLabel.Text = Loc.T("加密连接建立成功", "Encrypted connection established");
                 InitAndCleanup.UpdateMachineTimeAndID();
                 Setting.Values.FirstRun = false;
 
@@ -149,13 +167,17 @@ namespace MouseWithoutBorders
 
             if (SocketStuff.LastClientProtocolMismatch)
             {
-                FinishWithError("协议版本不兼容！请确认服务端与客户端均为同一独立版桌无界（不支持连接旧版 Microsoft Garage 2.2）。");
+                FinishWithError(Loc.T(
+                    "协议版本不兼容！请确认服务端与客户端均为同一独立版桌无界（不支持连接旧版 Microsoft Garage 2.2）。",
+                    "Incompatible protocol version! Make sure both PCs run the same version of Desk without Borders (legacy Garage 2.2 is not supported)."));
                 return;
             }
 
             if (SocketStuff.InvalidKeyFoundOnClientSocket || SocketStuff.InvalidKeyFound)
             {
-                FinishWithError("安全密钥不匹配！请核对服务端与客户端的密钥是否完全一致（区分大小写），并确认版本一致。");
+                FinishWithError(Loc.T(
+                    "安全密钥不匹配！请核对服务端与客户端的密钥是否完全一致（区分大小写），并确认版本一致。",
+                    "Security key mismatch! Verify both PCs use the exact same key (case-sensitive) and version."));
                 return;
             }
 
@@ -163,8 +185,9 @@ namespace MouseWithoutBorders
             int elapsedSec = _pollTicks / 4;
             if (_pollTicks % 4 == 0 && elapsedSec < 12)
             {
-                labelStatus.Text = $"正在连接服务端{(!string.IsNullOrEmpty(_targetHost) ? $"「{_targetHost}」" : string.Empty)}...";
-                elapsedLabel.Text = $"已用时 {elapsedSec}s / 12s";
+                _lastElapsedSec = elapsedSec;
+                labelStatus.Text = FormatConnectingStatus();
+                elapsedLabel.Text = Loc.F("已用时 {0}s / 12s", "Elapsed {0}s / 12s", elapsedSec);
             }
 
             progressBar.Progress = Math.Min(1f, _pollTicks / 48f);
@@ -173,11 +196,17 @@ namespace MouseWithoutBorders
             {
                 if (!string.IsNullOrEmpty(SocketStuff.LastClientDnsErrorMachine))
                 {
-                    FinishWithError($"无法解析服务端名称「{_targetHost}」。建议改填服务端向导中显示的局域网 IP 地址重试。");
+                    FinishWithError(Loc.F(
+                        "无法解析服务端名称「{0}」。建议改填服务端向导中显示的局域网 IP 地址重试。",
+                        "Unable to resolve server name \"{0}\". Try entering the LAN IP shown in the server wizard.",
+                        _targetHost));
                 }
                 else
                 {
-                    FinishWithError($"连接服务端「{_targetHost}」超时。请确认服务端已运行、两台电脑处于同一局域网，且防火墙已放行端口 15100-15101。");
+                    FinishWithError(Loc.F(
+                        "连接服务端「{0}」超时。请确认服务端已运行、两台电脑处于同一局域网，且防火墙已放行端口 15100-15101。",
+                        "Timed out connecting to server \"{0}\". Verify the server is running, on the same LAN, and ports 15100-15101 are allowed.",
+                        _targetHost));
                 }
             }
         }
@@ -219,11 +248,12 @@ namespace MouseWithoutBorders
 
         private void UpdateAnimation()
         {
+            string[] messages = GetFeatureMessages();
             int activeIndex = _animationFrame;
             featureStrip.ActiveIndex = activeIndex;
-            MessageLabel.Text = $"连接成功后即可使用：{_messages[activeIndex]}";
+            MessageLabel.Text = Loc.F("连接成功后即可使用：{0}", "Ready when connected: {0}", messages[activeIndex]);
             _animationTimer.Interval = _timing[activeIndex];
-            _animationFrame = (_animationFrame + 1) % _messages.Length;
+            _animationFrame = (_animationFrame + 1) % messages.Length;
         }
 
         /// <summary>Sleek Fluent indeterminate connecting indicator with pulsing dots.</summary>
@@ -350,11 +380,11 @@ namespace MouseWithoutBorders
         /// <summary>Theme-aware 3-tile vector feature preview strip.</summary>
         private sealed class FeaturePreviewStrip : System.Windows.Forms.Control, IThemeAware
         {
-            private static readonly string[] Titles =
+            private static string[] GetTitles() => new[]
             {
-                "跨屏幕复制与粘贴",
-                "跨屏幕拖拽传输文件",
-                "跨屏幕共享键盘",
+                Loc.T("跨屏幕复制与粘贴", "Copy & Paste Across Screens"),
+                Loc.T("跨屏幕拖拽传输文件", "Drag & Drop Files"),
+                Loc.T("跨屏幕共享键盘", "Shared Keyboard"),
             };
 
             private ThemePalette _palette = ThemeManager.Current;
@@ -377,7 +407,7 @@ namespace MouseWithoutBorders
                 get => _activeIndex;
                 set
                 {
-                    int normalized = Math.Clamp(value, 0, Titles.Length - 1);
+                    int normalized = Math.Clamp(value, 0, 2);
                     if (_activeIndex != normalized)
                     {
                         _activeIndex = normalized;
@@ -400,11 +430,12 @@ namespace MouseWithoutBorders
 
             protected override void OnPaint(PaintEventArgs e)
             {
+                string[] titles = GetTitles();
                 ThemePalette p = _palette ?? ThemeManager.Current;
                 Graphics g = e.Graphics;
                 float s = DeviceDpi / 96f;
                 float gap = 12f * s;
-                float tileW = (Width - (gap * (Titles.Length - 1))) / Titles.Length;
+                float tileW = (Width - (gap * (titles.Length - 1))) / titles.Length;
                 float tileH = Height - (2f * s);
                 if (tileW <= 0f || tileH <= 0f)
                 {
@@ -418,7 +449,7 @@ namespace MouseWithoutBorders
                     using Font labelFont = ThemePalette.CreateUiFont(8.5f);
                     using Font activeLabelFont = ThemePalette.CreateUiFont(8.5f, FontStyle.Bold);
 
-                    for (int i = 0; i < Titles.Length; i++)
+                    for (int i = 0; i < titles.Length; i++)
                     {
                         bool active = i == _activeIndex;
                         var tileRect = new RectangleF(i * (tileW + gap), 1f * s, tileW - 1f, tileH - 1f);
@@ -449,7 +480,7 @@ namespace MouseWithoutBorders
                             Math.Max(0, (int)Math.Round(tileRect.Height - (50f * s))));
                         TextRenderer.DrawText(
                             g,
-                            Titles[i],
+                            titles[i],
                             active ? activeLabelFont : labelFont,
                             textRect,
                             active ? p.Text : p.MutedText,

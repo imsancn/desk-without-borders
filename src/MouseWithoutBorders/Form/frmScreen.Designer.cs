@@ -39,6 +39,7 @@
             this.menuExit = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripSeparator2 = new System.Windows.Forms.ToolStripSeparator();
             this.menuAbout = new System.Windows.Forms.ToolStripMenuItem();
+            this.menuViewLogs = new System.Windows.Forms.ToolStripMenuItem();
             this.menuHelp = new System.Windows.Forms.ToolStripMenuItem();
             this.menuGenDumpFile = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripSeparator1 = new System.Windows.Forms.ToolStripSeparator();
@@ -54,6 +55,7 @@
             this.menuWindowsPhoneInformation = new System.Windows.Forms.ToolStripMenuItem();
             this.menuReinstallKeyboardAndMouseHook = new System.Windows.Forms.ToolStripMenuItem();
             this.menuRestartAsAdmin = new System.Windows.Forms.ToolStripMenuItem();
+            this.menuDebugOverlay = new System.Windows.Forms.ToolStripMenuItem();
             this.menuPairByIp = new System.Windows.Forms.ToolStripMenuItem();
             this.menuMachineMatrix = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripMenuItem2 = new System.Windows.Forms.ToolStripSeparator();
@@ -71,6 +73,7 @@
             this.MainMenu.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.menuExit,
             this.toolStripSeparator2,
+            this.menuViewLogs,
             this.menuAbout,
             this.menuHelp,
             this.menuGenDumpFile,
@@ -81,6 +84,7 @@
             this.menuWindowsPhone,
             this.menuReinstallKeyboardAndMouseHook,
             this.menuRestartAsAdmin,
+            this.menuDebugOverlay,
             this.menuPairByIp,
             this.menuMachineMatrix,
             this.toolStripMenuItem2,
@@ -96,7 +100,7 @@
             // 
             this.menuExit.Name = "menuExit";
             this.menuExit.Size = new System.Drawing.Size(196, 22);
-            this.menuExit.Text = "退出(&X)";
+            this.menuExit.Text = "Exit (&X)";
             this.menuExit.Click += new System.EventHandler(this.MenuExit_Click);
             // 
             // toolStripSeparator2
@@ -104,26 +108,34 @@
             this.toolStripSeparator2.Name = "toolStripSeparator2";
             this.toolStripSeparator2.Size = new System.Drawing.Size(193, 6);
             // 
+            // menuViewLogs
+            // 
+            this.menuViewLogs.Name = "menuViewLogs";
+            this.menuViewLogs.Size = new System.Drawing.Size(196, 22);
+            this.menuViewLogs.Text = "View Logs (&L)";
+            this.menuViewLogs.ToolTipText = "Open the log viewer to inspect connections and errors.";
+            this.menuViewLogs.Click += new System.EventHandler(this.MenuViewLogs_Click);
+            // 
             // menuAbout
             // 
             this.menuAbout.Name = "menuAbout";
             this.menuAbout.Size = new System.Drawing.Size(196, 22);
-            this.menuAbout.Text = "关于(&B)";
+            this.menuAbout.Text = "About (&B)";
             this.menuAbout.Click += new System.EventHandler(this.MenuAbout_Click);
             // 
             // menuHelp
             // 
             this.menuHelp.Name = "menuHelp";
             this.menuHelp.Size = new System.Drawing.Size(196, 22);
-            this.menuHelp.Text = "帮助与常见问题(&H)";
+            this.menuHelp.Text = "Help & FAQ (&H)";
             this.menuHelp.Click += new System.EventHandler(this.MenuHelp_Click);
             // 
             // menuGenDumpFile
             // 
             this.menuGenDumpFile.Name = "menuGenDumpFile";
             this.menuGenDumpFile.Size = new System.Drawing.Size(196, 22);
-            this.menuGenDumpFile.Text = "生成诊断日志(&G)";
-            this.menuGenDumpFile.ToolTipText = "创建用于排查问题的日志文件，保存在程序目录或临时目录中。";
+            this.menuGenDumpFile.Text = "Generate Diagnostic Log (&G)";
+            this.menuGenDumpFile.ToolTipText = "Create a diagnostic log file in the app or temp folder.";
             this.menuGenDumpFile.Visible = false;
             this.menuGenDumpFile.Click += new System.EventHandler(this.MenuGenDumpFile_Click);
             // 
@@ -138,14 +150,14 @@
             this.menuGetFromAll});
             this.menuGetScreenCapture.Name = "menuGetScreenCapture";
             this.menuGetScreenCapture.Size = new System.Drawing.Size(196, 22);
-            this.menuGetScreenCapture.Text = "从以下电脑获取截图(&G)";
+            this.menuGetScreenCapture.Text = "Capture Screen From (&G)";
             // 
             // menuGetFromAll
             // 
             this.menuGetFromAll.Enabled = false;
             this.menuGetFromAll.Name = "menuGetFromAll";
             this.menuGetFromAll.Size = new System.Drawing.Size(85, 22);
-            this.menuGetFromAll.Text = "全部";
+            this.menuGetFromAll.Text = "All";
             this.menuGetFromAll.Click += new System.EventHandler(this.MenuGetScreenCaptureClick);
             // 
             // menuSendScreenCapture
@@ -155,20 +167,20 @@
             this.menuSend2Myself});
             this.menuSendScreenCapture.Name = "menuSendScreenCapture";
             this.menuSendScreenCapture.Size = new System.Drawing.Size(196, 22);
-            this.menuSendScreenCapture.Text = "发送截图到(&C)";
+            this.menuSendScreenCapture.Text = "Send Screenshot To (&C)";
             // 
             // allToolStripMenuItem
             // 
             this.allToolStripMenuItem.Name = "allToolStripMenuItem";
             this.allToolStripMenuItem.Size = new System.Drawing.Size(105, 22);
-            this.allToolStripMenuItem.Text = "全部";
+            this.allToolStripMenuItem.Text = "All";
             this.allToolStripMenuItem.Click += new System.EventHandler(this.MenuSendScreenCaptureClick);
             // 
             // menuSend2Myself
             // 
             this.menuSend2Myself.Name = "menuSend2Myself";
             this.menuSend2Myself.Size = new System.Drawing.Size(105, 22);
-            this.menuSend2Myself.Text = "本机";
+            this.menuSend2Myself.Text = "This PC";
             this.menuSend2Myself.Click += new System.EventHandler(this.MenuSendScreenCaptureClick);
             // 
             // toolStripMenuItem1
@@ -180,8 +192,8 @@
             // 
             this.menuReinstallKeyboardAndMouseHook.Name = "menuReinstallKeyboardAndMouseHook";
             this.menuReinstallKeyboardAndMouseHook.Size = new System.Drawing.Size(196, 22);
-            this.menuReinstallKeyboardAndMouseHook.Text = "重新安装输入钩子(&R)";
-            this.menuReinstallKeyboardAndMouseHook.ToolTipText = "当键鼠跨屏控制失效时可尝试重新安装输入钩子。";
+            this.menuReinstallKeyboardAndMouseHook.Text = "Reinstall Input Hook (&R)";
+            this.menuReinstallKeyboardAndMouseHook.ToolTipText = "Try reinstalling the input hook if cross-screen control stops working.";
             this.menuReinstallKeyboardAndMouseHook.Visible = false;
             this.menuReinstallKeyboardAndMouseHook.Click += new System.EventHandler(this.MenuReinstallKeyboardAndMouseHook_Click);
             // 
@@ -189,16 +201,25 @@
             // 
             this.menuRestartAsAdmin.Name = "menuRestartAsAdmin";
             this.menuRestartAsAdmin.Size = new System.Drawing.Size(196, 22);
-            this.menuRestartAsAdmin.Text = "以管理员身份重启(&A)";
-            this.menuRestartAsAdmin.ToolTipText = "以管理员权限重新启动，解决游戏、任务管理器等高权限窗口无法点击操作的问题。";
+            this.menuRestartAsAdmin.Text = "Restart as Administrator (&A)";
+            this.menuRestartAsAdmin.ToolTipText = "Restart elevated to control games, Task Manager, and other admin windows.";
             this.menuRestartAsAdmin.Click += new System.EventHandler(this.MenuRestartAsAdmin_Click);
+            // 
+            // menuDebugOverlay
+            // 
+            this.menuDebugOverlay.Name = "menuDebugOverlay";
+            this.menuDebugOverlay.Size = new System.Drawing.Size(196, 22);
+            this.menuDebugOverlay.Text = "Performance Overlay (&D)";
+            this.menuDebugOverlay.ToolTipText = "Show or hide the always-on-top performance overlay.";
+            this.menuDebugOverlay.Visible = false;
+            this.menuDebugOverlay.Click += new System.EventHandler(this.MenuDebugOverlay_Click);
             // 
             // menuPairByIp
             // 
             this.menuPairByIp.Name = "menuPairByIp";
             this.menuPairByIp.Size = new System.Drawing.Size(196, 22);
-            this.menuPairByIp.Text = "通过 IP 配对电脑(&P)...";
-            this.menuPairByIp.ToolTipText = "输入另一台电脑的局域网 IP 地址主动发起配对，双方核对验证码确认。";
+            this.menuPairByIp.Text = "Pair PC by IP (&P)...";
+            this.menuPairByIp.ToolTipText = "Enter another PC's LAN IP to start pairing with code verification.";
             this.menuPairByIp.Click += new System.EventHandler(this.MenuPairByIp_Click);
             // 
             // menuMachineMatrix
@@ -206,7 +227,7 @@
             this.menuMachineMatrix.Font = new System.Drawing.Font(System.Windows.Forms.Control.DefaultFont.Name, System.Windows.Forms.Control.DefaultFont.Size, System.Drawing.FontStyle.Bold);
             this.menuMachineMatrix.Name = "menuMachineMatrix";
             this.menuMachineMatrix.Size = new System.Drawing.Size(196, 22);
-            this.menuMachineMatrix.Text = "设置(&S)";
+            this.menuMachineMatrix.Text = "Settings (&S)";
             this.menuMachineMatrix.Click += new System.EventHandler(this.MenuMachineMatrix_Click);
             // 
             // toolStripMenuItem2
@@ -219,8 +240,8 @@
             this.MenuAllPC.CheckOnClick = true;
             this.MenuAllPC.Name = "menuAllPC";
             this.MenuAllPC.Size = new System.Drawing.Size(196, 22);
-            this.MenuAllPC.Text = "控制所有电脑（多播模式）(&A)";
-            this.MenuAllPC.ToolTipText = "将键鼠操作同步发送到所有已连接的电脑。";
+            this.MenuAllPC.Text = "Control All PCs (Broadcast) (&A)";
+            this.MenuAllPC.ToolTipText = "Send keyboard and mouse input to all connected PCs simultaneously.";
             this.MenuAllPC.Click += new System.EventHandler(this.MenuAllPC_Click);
             // 
             // dUCTDOToolStripMenuItem
@@ -244,7 +265,7 @@
             this.NotifyIcon.BalloonTipTitle = "Microsoft® Visual Studio® 2010";
             this.NotifyIcon.ContextMenuStrip = this.MainMenu;
             this.NotifyIcon.Icon = ((System.Drawing.Icon)(resources.GetObject("notifyIcon.Icon")));
-            this.NotifyIcon.Text = "桌无界";
+            this.NotifyIcon.Text = "Desk without Borders";
             this.NotifyIcon.MouseDown += new System.Windows.Forms.MouseEventHandler(this.NotifyIcon_MouseDown);
             // 
             // picLogonLogo
@@ -296,6 +317,7 @@
         private System.Windows.Forms.ToolStripMenuItem menuExit;
         private System.Windows.Forms.ToolStripSeparator toolStripMenuItem1;
         private System.Windows.Forms.ToolStripMenuItem menuRestartAsAdmin;
+        private System.Windows.Forms.ToolStripMenuItem menuDebugOverlay;
         private System.Windows.Forms.ToolStripMenuItem menuPairByIp;
         private System.Windows.Forms.ToolStripMenuItem menuMachineMatrix;
         private System.Windows.Forms.ToolStripSeparator toolStripMenuItem2;
@@ -309,6 +331,7 @@
         private System.Windows.Forms.ToolStripMenuItem allToolStripMenuItem;
         private System.Windows.Forms.ToolStripSeparator toolStripSeparator2;
         private System.Windows.Forms.ToolStripMenuItem menuAbout;
+        private System.Windows.Forms.ToolStripMenuItem menuViewLogs;
         private System.Windows.Forms.PictureBox picLogonLogo;
         private System.Windows.Forms.ToolStripMenuItem menuHelp;
         private System.Windows.Forms.ToolStripMenuItem menuReinstallKeyboardAndMouseHook;

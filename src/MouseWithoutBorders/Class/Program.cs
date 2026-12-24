@@ -284,6 +284,8 @@ namespace MouseWithoutBorders.Class
                 _ = Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.SetCompatibleTextRenderingDefault(false);
                 MouseWithoutBorders.Theme.ThemeManager.Initialize(Setting.Values.ThemeMode);
+                MouseWithoutBorders.Localization.LanguageManager.Initialize(Setting.Values.Language);
+                PerformanceDiagnostics.SetEnabled(Setting.Values.DebugMode);
 
                 InitAndCleanup.Init();
                 if (!Common.RunOnLogonDesktop)
@@ -776,7 +778,12 @@ namespace MouseWithoutBorders.Class
             catch (Exception ex)
             {
                 Logger.Log(ex);
-                Common.ShowToolTip($"无法以管理员身份重启：{ex.Message}", 8000, ToolTipIcon.Error, showBalloonTip: true, forceEvenIfHidingOldUI: true);
+                Common.ShowToolTip(
+                    MouseWithoutBorders.Localization.Loc.F("无法以管理员身份重启：{0}", "Unable to restart as administrator: {0}", ex.Message),
+                    8000,
+                    ToolTipIcon.Error,
+                    showBalloonTip: true,
+                    forceEvenIfHidingOldUI: true);
                 return false;
             }
         }

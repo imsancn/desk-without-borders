@@ -12,6 +12,7 @@ using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
 using MouseWithoutBorders.Form.Settings;
+using MouseWithoutBorders.Localization;
 using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
@@ -116,6 +117,11 @@ namespace MouseWithoutBorders
             }
 
             Invalidate(true);
+        }
+
+        internal virtual void ApplyLanguage()
+        {
+            BackButton.Text = Loc.T("返回", "Back");
         }
 
         protected void SendNextPage(SettingsFormPage page)

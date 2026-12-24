@@ -16,6 +16,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Controls.Fluent;
+using MouseWithoutBorders.Localization;
 using static System.Windows.Forms.Control;
 
 // <summary>
@@ -299,7 +300,12 @@ internal static class Helper
             if (processes?.Length == 0)
             {
                 Logger.Log("Unable to start helper process.");
-                Common.ShowToolTip("无法启动桌无界辅助进程 (DWBHelper)，剪贴板共享将无法正常工作。", 5000, ToolTipIcon.Error);
+                Common.ShowToolTip(
+                    Loc.T(
+                        "无法启动桌无界辅助进程 (DWBHelper)，剪贴板共享将无法正常工作。",
+                        "Unable to start the DWB helper process (DWBHelper). Clipboard sharing will not work properly."),
+                    5000,
+                    ToolTipIcon.Error);
             }
             else
             {
@@ -316,7 +322,12 @@ internal static class Helper
             else
             {
                 Logger.Log("Invalid helper process found running.");
-                Common.ShowToolTip("未找到有效的桌无界辅助进程 (DWBHelper)，剪贴板共享将无法正常工作。", 5000, ToolTipIcon.Error);
+                Common.ShowToolTip(
+                    Loc.T(
+                        "未找到有效的桌无界辅助进程 (DWBHelper)，剪贴板共享将无法正常工作。",
+                        "No valid DWB helper process (DWBHelper) was found. Clipboard sharing will not work properly."),
+                    5000,
+                    ToolTipIcon.Error);
             }
         }
     }
@@ -397,6 +408,8 @@ internal static class Helper
         log += $"{Application.ProductName} version {Application.ProductVersion}\r\n";
         log += $"Elevated: {Program.HasElevatedInputPrivilege()} (Admin={Program.IsRunningAsAdministrator()}, System={Program.IsRunningAsSystem()})\r\n";
         log += $"ThemeMode: {Setting.Values.ThemeMode}\r\n";
+        log += $"Language: {Setting.Values.Language}\r\n";
+        log += $"DebugMode: {Setting.Values.DebugMode}\r\n";
 
         log += $"{Logger.MaskName(Setting.Values.Username)}/{Logger.GetChecksum(Encryption.MyKey)}\r\n";
         log += $"{Logger.MaskName(Common.MachineName)}/{Common.MachineID}/{Common.DesMachineID}\r\n";

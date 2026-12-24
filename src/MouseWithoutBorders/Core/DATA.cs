@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
@@ -20,10 +19,45 @@ using System.Runtime.InteropServices;
 // </history>
 namespace MouseWithoutBorders.Core;
 
+// A queue entry owns this value. It never retains the caller's mutable DATA,
+// including the four machine-name words or a clipboard fragment at offset 16.
+[StructLayout(LayoutKind.Explicit, Size = Package.PACKAGE_SIZE_EX)]
+internal struct MessagePacket
+{
+    [FieldOffset(0)] internal PackageType Type;
+    [FieldOffset(4)] internal int Id;
+    [FieldOffset(8)] internal ID Src;
+    [FieldOffset(12)] internal ID Des;
+    [FieldOffset(16)] internal MOUSEDATA Md;
+    [FieldOffset(16)] internal long DateTime;
+    [FieldOffset(24)] internal KEYBDDATA Kd;
+
+    internal readonly bool IsMove => Type == PackageType.Mouse && Md.dwFlags == WM.WM_MOUSEMOVE;
+
+    internal readonly int Length => DATA.IsExtended(Type) ? Package.PACKAGE_SIZE_EX : Package.PACKAGE_SIZE;
+
+    internal readonly int WriteTo(Span<byte> destination)
+    {
+        int length = Length;
+        MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(in this, 1))[..length].CopyTo(destination);
+        return length;
+    }
+
+    internal void SetFragment(ReadOnlySpan<byte> data)
+    {
+        Span<byte> payload = MemoryMarshal.AsBytes(MemoryMarshal.CreateSpan(ref this, 1))[16..];
+        data.CopyTo(payload);
+        payload[data.Length..].Clear();
+    }
+}
+
 // The beauty of "union" in C#
 [StructLayout(LayoutKind.Explicit)]
 internal sealed class DATA
 {
+    [FieldOffset(0)]
+    internal MessagePacket Packet;
+
     [FieldOffset(0)]
     internal PackageType Type; // 4 (first byte = package type, 1 = checksum, 2+3 = magic no.)
 
@@ -106,45 +140,29 @@ internal sealed class DATA
     {
         get
         {
-            byte[] buf = new byte[IsBigPackage ? Package.PACKAGE_SIZE_EX : Package.PACKAGE_SIZE];
-            Array.Copy(StructToBytes(this), buf, IsBigPackage ? Package.PACKAGE_SIZE_EX : Package.PACKAGE_SIZE);
-
-            return buf;
+            byte[] bytes = new byte[Packet.Length];
+            Packet.WriteTo(bytes);
+            return bytes;
         }
 
-        set
-        {
-            Debug.Assert(value.Length <= Package.PACKAGE_SIZE_EX, "Length > package size");
-            byte[] buf = new byte[Package.PACKAGE_SIZE_EX];
-            Array.Copy(value, buf, value.Length);
-            BytesToStruct(buf, this);
-        }
+        set => ReadFrom(value);
     }
 
-    internal bool IsBigPackage
+    internal void ReadFrom(ReadOnlySpan<byte> bytes)
     {
-        get => Type == 0
-                ? throw new InvalidOperationException("Package type not set.")
-                : Type switch
-                {
-                    PackageType.Hello or PackageType.Awake or PackageType.Heartbeat or PackageType.Heartbeat_ex or PackageType.Handshake or PackageType.HandshakeAck or PackageType.ClipboardPush or PackageType.Clipboard or PackageType.ClipboardAsk or PackageType.ClipboardImage or PackageType.ClipboardText or PackageType.ClipboardDataEnd => true,
-                    _ => (Type & PackageType.Matrix) == PackageType.Matrix,
-                };
+        Packet = default;
+        bytes.CopyTo(MemoryMarshal.AsBytes(MemoryMarshal.CreateSpan(ref Packet, 1)));
     }
 
-    private byte[] StructToBytes(object structObject)
-    {
-        byte[] bytes = new byte[Package.PACKAGE_SIZE_EX];
-        GCHandle bHandle = GCHandle.Alloc(bytes, GCHandleType.Pinned);
-        Marshal.StructureToPtr(structObject, Marshal.UnsafeAddrOfPinnedArrayElement(bytes, 0), false);
-        bHandle.Free();
-        return bytes;
-    }
+    internal bool IsBigPackage => IsExtended(Type);
 
-    private void BytesToStruct(byte[] value, object structObject)
+    internal static bool IsExtended(PackageType type) => type switch
     {
-        GCHandle bHandle = GCHandle.Alloc(value, GCHandleType.Pinned);
-        Marshal.PtrToStructure(Marshal.UnsafeAddrOfPinnedArrayElement(value, 0), structObject);
-        bHandle.Free();
-    }
+        0 => throw new InvalidOperationException("Package type not set."),
+        PackageType.Hello or PackageType.Awake or PackageType.Heartbeat or PackageType.Heartbeat_ex or
+        PackageType.Handshake or PackageType.HandshakeAck or PackageType.ClipboardPush or PackageType.Clipboard or
+        PackageType.ClipboardAsk or PackageType.ClipboardImage or PackageType.ClipboardText or PackageType.ClipboardDataEnd => true,
+        _ => (type & PackageType.Matrix) == PackageType.Matrix,
+    };
+
 }

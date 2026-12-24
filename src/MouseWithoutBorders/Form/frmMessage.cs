@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Windows.Forms;
 
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 
 namespace MouseWithoutBorders
 {
@@ -18,6 +19,8 @@ namespace MouseWithoutBorders
         public FrmMessage(string text, string bigText, int lifeTime)
         {
             InitializeComponent();
+            labelTitle.Text = Loc.AppFullTitle;
+            Text = Loc.T("提示", "Notice");
 
             Left = Top = 10;
             UpdateInfo(text, bigText, lifeTime);

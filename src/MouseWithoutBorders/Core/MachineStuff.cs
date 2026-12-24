@@ -12,6 +12,7 @@ using System.Windows.Forms;
 
 using Microsoft.PowerToys.Telemetry;
 using MouseWithoutBorders.Class;
+using MouseWithoutBorders.Localization;
 
 // <summary>
 //     Machine setup/switching implementation.
@@ -811,8 +812,10 @@ internal static class MachineStuff
         {
             Logger.Log("Not physical console session.");
             _ = MessageBox.Show(
-                "请在物理控制台会话中运行桌无界。\r\n本程序不支持在远程桌面或虚拟机会话中运行。",
-                "桌无界",
+                Loc.T(
+                    "请在物理控制台会话中运行桌无界。\r\n本程序不支持在远程桌面或虚拟机会话中运行。",
+                    "Please run Desk without Borders in a physical console session.\r\nRemote Desktop and VM sessions are not supported."),
+                Loc.AppName,
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Stop);
             return;
@@ -861,7 +864,11 @@ internal static class MachineStuff
 
         if (!WinAPI.IsCurrentSessionAllowed())
         {
-            Common.ShowToolTip("桌无界无法在远程桌面或虚拟机会话中使用。", 5000);
+            Common.ShowToolTip(
+                Loc.T(
+                    "桌无界无法在远程桌面或虚拟机会话中使用。",
+                    "Desk without Borders cannot be used in Remote Desktop or VM sessions."),
+                5000);
         }
 
 #if NEW_SETTINGS_FORM
@@ -894,6 +901,38 @@ internal static class MachineStuff
             }
         }
 #endif
+    }
+
+    internal static void ShowLogsPage()
+    {
+        if (!WinAPI.IsCurrentSessionAllowed())
+        {
+            Common.ShowToolTip(
+                Loc.T(
+                    "桌无界无法在远程桌面或虚拟机会话中使用。",
+                    "Desk without Borders cannot be used in Remote Desktop or VM sessions."),
+                5000);
+        }
+
+        if (Common.MatrixForm == null || Common.MatrixForm.IsDisposed)
+        {
+            Common.MatrixForm = new FrmMatrix();
+            Common.MatrixForm.Show();
+
+            if (Common.MainForm != null)
+            {
+                Common.MainForm.NotifyIcon.Visible = false;
+                Common.MainForm.NotifyIcon.Visible = Setting.Values.ShowOriginalUI;
+            }
+        }
+        else
+        {
+            Common.MatrixForm.WindowState = FormWindowState.Normal;
+            Common.MatrixForm.BringToFront();
+            Common.MatrixForm.Activate();
+        }
+
+        Common.MatrixForm.SelectLogsPage();
     }
 
     private static string[] mcMatrix;
@@ -955,7 +994,7 @@ internal static class MachineStuff
         get
         {
             bool twoRow = !Setting.Values.MatrixOneRow;
-            string[] connectedMachines = twoRow ? MachineMatrix : MachineMatrix.Select(m => Common.IsConnectedTo(IdFromName(m)) ? m : string.Empty).ToArray();
+            string[] connectedMachines = twoRow ? MachineMatrix : MachineMatrix.Select(m => Common.HasConnectedSocketTo(IdFromName(m)) ? m : string.Empty).ToArray();
             Logger.LogDebug($"Matrix: {string.Join(",", MachineMatrix.Select(Logger.MaskName))}, Connected: {string.Join(",", connectedMachines.Select(Logger.MaskName))}");
 
             return connectedMachines;

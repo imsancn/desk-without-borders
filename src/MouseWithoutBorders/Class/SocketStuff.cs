@@ -18,6 +18,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 
 // <summary>
 //     Socket code.
@@ -72,7 +73,7 @@ namespace MouseWithoutBorders.Class
         private int retired;
         private int disposed;
         private int opening;
-        private SocketStatus status;
+        private volatile SocketStatus status;
         private AuthenticatedStream messageStream;
 
         public TcpSk(bool isClient, Socket s, SocketStatus status, string machineName, IPAddress address = null, ReadOnlyMemory<byte> initialPeerBytes = default)
@@ -103,6 +104,14 @@ namespace MouseWithoutBorders.Class
         public long BirthTime { get; set; }
 
         public uint MachineId { get; set; }
+
+        internal PeerSession Peer { get; set; }
+
+        internal OutboundInputDispatcher Sender { get; set; }
+
+        internal bool Available => Status == SocketStatus.Connected && !IsRetired && Sender is { IsStopped: false };
+
+        internal ClipboardAssembler ClipboardFragments { get; } = new();
 
         public IPAddress Address { get; set; }
 
@@ -150,6 +159,9 @@ namespace MouseWithoutBorders.Class
 
             // Only the owning routine releases streams, outside the global socket
             // lock. Retire has already aborted IO without waiting for initialization.
+            Sender?.Stop();
+            Receiver.Disconnected(this);
+            ClipboardFragments.Reset();
             Interlocked.Exchange(ref messageStream, null)?.Dispose();
         }
 
@@ -158,6 +170,7 @@ namespace MouseWithoutBorders.Class
             if (Interlocked.Exchange(ref retired, 1) == 0)
             {
                 Status = SocketStatus.ForceClosed;
+                Sender?.Stop();
 
                 // Abort pending IO without waiting on per-record stream locks.
                 connectionSocket?.Dispose();
@@ -171,7 +184,60 @@ namespace MouseWithoutBorders.Class
         private CancellationTokenSource connectionLifetime = new();
         private TcpServer skClipboardServer;
         private TcpServer skMessageServer;
-        internal object TcpSocketsLock = new();
+        internal readonly object TcpSocketsLock = new();
+        private TcpSk[] routes = [];
+
+        // Published under TcpSocketsLock, read without it. Handshaking and
+        // disconnected sockets are never eligible. A new client socket must not
+        // take over from a working server socket midway through a gesture.
+        internal ReadOnlySpan<TcpSk> Routes => Volatile.Read(ref routes);
+
+        internal TcpSk FindRoute(ID target)
+        {
+            foreach (var route in Routes)
+            {
+                if (route.MachineId == (uint)target && route.Available)
+                {
+                    return route;
+                }
+            }
+
+            return null;
+        }
+
+        internal static TcpSk[] SelectRoutes(TcpSk[] previous, IEnumerable<TcpSk> candidates)
+        {
+            return candidates.Where(t => t.Available)
+                .GroupBy(t => t.MachineId)
+                .Select(group => group.FirstOrDefault(t => previous.Contains(t)) ??
+                    group.FirstOrDefault(t => t.IsClient) ?? group.First())
+                .ToArray();
+        }
+
+        internal void PublishRoutes()
+        {
+            TcpSk[] old = routes;
+            TcpSk[] next = ConnectionLifetime.IsCancellationRequested ? [] : SelectRoutes(old, TcpSockets);
+            foreach (TcpSk lost in old)
+            {
+                if (!next.Contains(lost) && !ConnectionLifetime.IsCancellationRequested)
+                {
+                    // Do not retry a partly written gesture on a second stream.
+                    long generation = Common.ControlGeneration;
+                    foreach (TcpSk replacement in next)
+                    {
+                        if (replacement.MachineId == lost.MachineId)
+                        {
+                            replacement.Peer.Interrupt(generation);
+                        }
+                    }
+
+                    Common.RequestControlRecovery(this, (ID)lost.MachineId, generation);
+                }
+            }
+
+            Volatile.Write(ref routes, next);
+        }
         internal static bool InvalidKeyFound;
         internal static bool InvalidKeyFoundOnClientSocket;
         internal static int ServerAuthFailureCount;
@@ -268,6 +334,20 @@ namespace MouseWithoutBorders.Class
         internal static void RecordPeerAddress(string machineName, IPAddress address)
         {
             RecordKnownPeerAddress(machineName, address);
+        }
+
+        internal static bool TryGetKnownPeerAddress(string machineName, out IPAddress address)
+        {
+            if (!string.IsNullOrWhiteSpace(machineName) &&
+                KnownPeerAddresses.TryGetValue(machineName.Trim(), out IPAddress found) &&
+                found != null)
+            {
+                address = NormalizeAddress(found);
+                return address != null;
+            }
+
+            address = null;
+            return false;
         }
 
         private static IPAddress NormalizeAddress(IPAddress address)
@@ -434,7 +514,7 @@ namespace MouseWithoutBorders.Class
                     Common.MainForm.SetTrayIconText("Not physical console session.");
                     if (byUser)
                     {
-                        Common.ShowToolTip("当前不是物理控制台会话。", 5000);
+                        Common.ShowToolTip(Loc.T("当前不是物理控制台会话。", "Not a physical console session."), 5000);
                     }
                 }
 
@@ -603,6 +683,7 @@ namespace MouseWithoutBorders.Class
             }
 
             lifetime.Cancel();
+            Volatile.Write(ref routes, []);
             try
             {
                 if (!Common.RunOnScrSaverDesktop)
@@ -628,67 +709,19 @@ namespace MouseWithoutBorders.Class
                         skClipboardServer = null;
                         try
                         {
-                            // If these sockets are failed to be closed then the tool would not function properly, more logs are added for debugging.
+                            TcpSk[] closing;
                             lock (TcpSocketsLock)
                             {
-                                int c = 0;
-
-                                if (TcpSockets != null)
-                                {
-                                    Logger.LogDebug("********** Closing Sockets: " + TcpSockets.Count.ToString(CultureInfo.InvariantCulture));
-
-                                    List<TcpSk> notClosedSockets = new();
-
-                                    foreach (TcpSk t in TcpSockets)
-                                    {
-                                        if (t != null && t.BackingSocket != null && t.Status != SocketStatus.Resolving)
-                                        {
-                                            try
-                                            {
-                                                t.MachineName = "$*NotUsed*$";
-                                                t.Status = t.Status >= 0 ? 0 : t.Status - 1;
-
-                                                if (sentWait)
-                                                {
-                                                    t.BackingSocket.Close(1);
-                                                }
-                                                else
-                                                {
-                                                    t.BackingSocket.Close();
-                                                }
-
-                                                c++;
-
-                                                continue;
-                                            }
-                                            catch (SocketException e)
-                                            {
-                                                string log = $"Socket.Close error: {e.GetType()}/{e.Message}. This is expected when the socket is already closed by remote host.";
-                                                Logger.Log(log);
-                                            }
-                                            catch (ObjectDisposedException e)
-                                            {
-                                                string log = $"Socket.Close error: {e.GetType()}/{e.Message}. This is expected when the socket is already disposed.";
-                                                Logger.Log(log);
-                                            }
-                                            catch (Exception e)
-                                            {
-                                                Logger.Log(e);
-                                            }
-
-                                            // If there was an error closing the socket:
-                                            if ((int)t.Status > -5)
-                                            {
-                                                notClosedSockets.Add(t); // Try to give a few times to close the socket later on.
-                                            }
-                                        }
-                                    }
-
-                                    TcpSockets = notClosedSockets;
-                                }
-
-                                Logger.LogDebug("********** Sockets Closed: " + c.ToString(CultureInfo.CurrentCulture));
+                                closing = TcpSockets?.ToArray() ?? [];
+                                TcpSockets?.Clear();
                             }
+
+                            foreach (TcpSk socket in closing)
+                            {
+                                socket.Retire();
+                            }
+
+                            Logger.LogDebug("Sockets closed: " + closing.Length.ToString(CultureInfo.InvariantCulture));
                         }
                         catch (Exception e)
                         {
@@ -756,6 +789,12 @@ namespace MouseWithoutBorders.Class
         internal static void WriteMessageFrame(AuthenticatedStream stream, byte[] bytes)
         {
             ArgumentNullException.ThrowIfNull(stream);
+            PrepareMessageFrame(bytes);
+            stream.Write(bytes);
+        }
+
+        internal static void PrepareMessageFrame(Span<byte> bytes)
+        {
             if (bytes.Length != Package.PACKAGE_SIZE && bytes.Length != Package.PACKAGE_SIZE_EX)
             {
                 throw new InvalidDataException("A complete message frame is required.");
@@ -768,8 +807,6 @@ namespace MouseWithoutBorders.Class
             {
                 bytes[1] = (byte)(bytes[1] + bytes[i]);
             }
-
-            stream.Write(bytes, 0, bytes.Length);
         }
 
         private static void ProcessReceivedDataEx(byte[] buf)
@@ -921,25 +958,46 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        internal int TcpSend(TcpSk tcp, DATA data)
+        private void SendQueued(TcpSk tcp, ReadOnlySpan<byte> frames, long queuedTicks)
         {
-            PreProcessData(data.Type);
-
-            if (data.Src == ID.NONE)
+            ConnectionLifetime.ThrowIfCancellationRequested();
+            bool diagnostics = PerformanceDiagnostics.Enabled;
+            long start = diagnostics ? Stopwatch.GetTimestamp() : 0;
+            bool success = false;
+            try
             {
-                data.Src = Common.MachineID;
+                tcp.MessageStream.Write(frames);
+                success = true;
+                for (int offset = 0; offset < frames.Length; offset += Package.PACKAGE_SIZE_EX)
+                {
+                    PreProcessData((PackageType)frames[offset]);
+                }
             }
-
-            byte[] dataAsBytes = data.Bytes;
-            int rv = TcpSendData(tcp, dataAsBytes);
-            if (rv < dataAsBytes.Length)
+            finally
             {
-                Logger.Log("TcpSend error! Length of sent data is unexpected.");
-                UpdateTcpSockets(tcp, SocketStatus.SendError);
-                throw new SocketException((int)SocketStatus.SendError);
+                if (diagnostics)
+                {
+                    PerformanceDiagnostics.RecordTcpSend(tcp.MachineName, Stopwatch.GetTimestamp() - start, queuedTicks, success);
+                }
             }
+        }
 
-            return rv;
+        private void SenderFailed(TcpSk tcp, Exception error)
+        {
+            try
+            {
+                tcp.Retire();
+                if (ReferenceEquals(Common.Sk, this) && !ConnectionLifetime.IsCancellationRequested)
+                {
+                    Logger.Log($"Message writer stopped: {error.GetType().Name}: {error.Message}");
+                    UpdateTcpSockets(tcp, SocketStatus.SendError);
+                    UpdateTCPClients();
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex);
+            }
         }
 
         private void TCPServerThread(object param)
@@ -1379,7 +1437,15 @@ namespace MouseWithoutBorders.Class
                 {
                     Logger.Log("Cannot resolve IPv4 Addresses of machine: " + Logger.MaskName(machineName));
 
-                    Common.ShowToolTip($"无法解析远程电脑 IP 地址：{machineName}。\r\n请检查 DNS 设置或在设置窗口的“IP 映射”中手动添加。", 10000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus, logText: $"Cannot resolve IP Address of the remote machine: {Logger.MaskName(machineName)}.");
+                    Common.ShowToolTip(
+                        Loc.F(
+                            "无法解析远程电脑 IP 地址：{0}。\r\n请检查 DNS 设置或在设置窗口的“IP 映射”中手动添加。",
+                            "Unable to resolve IP address for remote PC: {0}.\r\nCheck DNS settings or add it manually under IP Mappings in Settings.",
+                            machineName),
+                        10000,
+                        ToolTipIcon.Warning,
+                        Setting.Values.ShowClipNetStatus,
+                        logText: $"Cannot resolve IP Address of the remote machine: {Logger.MaskName(machineName)}.");
                 }
             }
 
@@ -1527,7 +1593,7 @@ namespace MouseWithoutBorders.Class
                             {
                                 Logger.Log($"tcpClient.Connect: Unable to connect after a timeout: {Logger.MaskName(machineName)}:{Logger.MaskAddress(ip)} : {e.SocketErrorCode}");
 
-                                string message = $"连接超时：{machineName}:{ip}";
+                                string message = Loc.F("连接超时：{0}:{1}", "Connection timed out: {0}:{1}", machineName, ip);
 
                                 Common.ShowToolTip(message, 5000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus, logText: $"Connection timed out: {Logger.MaskName(machineName)}:{Logger.MaskAddress(ip)}");
 
@@ -1557,7 +1623,12 @@ namespace MouseWithoutBorders.Class
 
                     if (localIP != null && (localIP.StartsWith("169.254", StringComparison.InvariantCulture) || localIP.ToString().StartsWith("0.0", StringComparison.InvariantCulture)))
                     {
-                        Common.ShowToolTip($"错误：本机在 [{localIP}] 上的网络连接受限。", 5000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus, logText: $"Error: The machine has limited connectivity on [{Logger.MaskEndpoint(localEndpoint)}].");
+                        Common.ShowToolTip(
+                            Loc.F("错误：本机在 [{0}] 上的网络连接受限。", "Error: Limited connectivity on [{0}].", localIP),
+                            5000,
+                            ToolTipIcon.Warning,
+                            Setting.Values.ShowClipNetStatus,
+                            logText: $"Error: The machine has limited connectivity on [{Logger.MaskEndpoint(localEndpoint)}].");
                     }
                     else
                     {
@@ -1667,7 +1738,9 @@ namespace MouseWithoutBorders.Class
         {
             if (isClient && !ConnectionLifetime.IsCancellationRequested && Interlocked.Exchange(ref protocolWarningShown, 1) == 0)
             {
-                const string notice = "请将两台电脑的桌无界更新到相同版本（可保留现有配对密钥）。";
+                string notice = Loc.T(
+                    "请将两台电脑的桌无界更新到相同版本（可保留现有配对密钥）。",
+                    "Please update Desk without Borders to the same version on both computers (existing pairing key can be kept).");
                 Logger.Log(notice);
                 Common.ShowToolTip(notice, 10000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
             }
@@ -1740,12 +1813,25 @@ namespace MouseWithoutBorders.Class
 
                 ResetClientDiagnostics();
                 currentTcp.MachineId = (uint)remoteID;
+                currentTcp.Sender = new OutboundInputDispatcher(
+                    (frames, queuedTicks) => SendQueued(currentTcp, frames, queuedTicks),
+                    error => SenderFailed(currentTcp, error),
+                    LatencyOptions.MergeMoves);
                 UpdateTcpSockets(currentTcp, SocketStatus.Connected);
+                if (!currentTcp.Available || currentTcp.Peer == null || ConnectionLifetime.IsCancellationRequested)
+                {
+                    return;
+                }
                 Logger.LogDebug($"Authenticated peer identified: {Logger.MaskName(remoteMachine)}:{Logger.MaskAddress(strIP)}, client={isClient}");
 
                 if (Math.Abs(Common.GetTick() - Common.LastReconnectByHotKeyTime) < 5000)
                 {
-                    Common.ShowToolTip("已连接到 " + remoteMachine, 1000, ToolTipIcon.Info, Setting.Values.ShowClipNetStatus, logText: "Connected to " + Logger.MaskName(remoteMachine));
+                    Common.ShowToolTip(
+                        Loc.F("已连接到 {0}", "Connected to {0}", remoteMachine),
+                        1000,
+                        ToolTipIcon.Info,
+                        Setting.Values.ShowClipNetStatus,
+                        logText: "Connected to " + Logger.MaskName(remoteMachine));
                 }
 
                 Common.SendHeartBeat(initial: true);
@@ -1761,7 +1847,12 @@ namespace MouseWithoutBorders.Class
                 }
                 else if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
                 {
-                    Common.ShowToolTip("已连接到新电脑 " + remoteMachine, 1000, ToolTipIcon.Info, Setting.Values.ShowClipNetStatus, logText: "Connected to new machine " + Logger.MaskName(remoteMachine));
+                    Common.ShowToolTip(
+                        Loc.F("已连接到新电脑 {0}", "Connected to new PC {0}", remoteMachine),
+                        1000,
+                        ToolTipIcon.Info,
+                        Setting.Values.ShowClipNetStatus,
+                        logText: "Connected to new machine " + Logger.MaskName(remoteMachine));
                 }
 
                 if (!isClient)
@@ -1827,6 +1918,18 @@ namespace MouseWithoutBorders.Class
                 try
                 {
                     DATA package = TcpReceiveData(currentTcp, out int receivedCount);
+                    if (PerformanceDiagnostics.Enabled)
+                    {
+                        try
+                        {
+                            PerformanceDiagnostics.RecordRxSample(remoteMachine, currentSocket.Available);
+                        }
+                        catch
+                        {
+                            // Socket may be closing concurrently.
+                        }
+                    }
+
                     if (currentTcp.IsRetired || ConnectionLifetime.IsCancellationRequested)
                     {
                         break;
@@ -2353,6 +2456,7 @@ namespace MouseWithoutBorders.Class
                 InvalidKeyFoundOnClientSocket = false;
             }
 
+            List<TcpSk> toBeRemoved = new();
             try
             {
                 lock (TcpSocketsLock)
@@ -2385,39 +2489,12 @@ namespace MouseWithoutBorders.Class
                             }
                         }
 
-                        List<TcpSk> toBeRemoved = new();
-
                         foreach (TcpSk t in TcpSockets)
                         {
-                            if (t.Status is SocketStatus.Error or
-                                SocketStatus.ForceClosed or
-
-                                // SocketStatus.InvalidKey or
-                                SocketStatus.NA or
-                                SocketStatus.Timeout or
-                                SocketStatus.SendError)
+                            if (t.Status is SocketStatus.Error or SocketStatus.ForceClosed or SocketStatus.NA or
+                                SocketStatus.Timeout or SocketStatus.SendError)
                             {
-                                try
-                                {
-                                    if (t.BackingSocket != null)
-                                    {
-                                        t.MachineName = "$*NotUsed*$";
-                                        t.Status = t.Status >= 0 ? 0 : t.Status - 1; // If error closing, the socket will be closed again at SocketStuff.Close().
-                                        t.BackingSocket.Close();
-                                    }
-
-                                    toBeRemoved.Add(t);
-                                }
-                                catch (SocketException e)
-                                {
-                                    string log = $"{nameof(UpdateTcpSockets)}: {e.GetType()}/{e.Message}. This is expected when the connection is closed by the remote host.";
-                                    Logger.Log(log);
-                                }
-                                catch (ObjectDisposedException e)
-                                {
-                                    string log = $"{nameof(UpdateTcpSockets)}: {e.GetType()}/{e.Message}. This is expected when the socket is disposed by a machine switch for ex..";
-                                    Logger.Log(log);
-                                }
+                                toBeRemoved.Add(t);
                             }
                         }
 
@@ -2427,6 +2504,10 @@ namespace MouseWithoutBorders.Class
 
                             if (status == SocketStatus.Connected)
                             {
+                                tcp.Peer = TcpSockets.FirstOrDefault(t => !ReferenceEquals(t, tcp) &&
+                                    t.Status == SocketStatus.Connected && t.MachineId == tcp.MachineId &&
+                                    string.Equals(t.MachineName, tcp.MachineName, StringComparison.OrdinalIgnoreCase))?.Peer ?? new PeerSession();
+
                                 // Update the socket's machine name based on its corresponding client/server socket.
                                 foreach (TcpSk t in TcpSockets)
                                 {
@@ -2465,12 +2546,21 @@ namespace MouseWithoutBorders.Class
                         {
                             _ = TcpSockets.Remove(t);
                         }
+
+                        PublishRoutes();
                     }
                 }
             }
             catch (Exception e)
             {
                 Logger.Log(e);
+            }
+            finally
+            {
+                foreach (TcpSk removed in toBeRemoved)
+                {
+                    removed.Retire();
+                }
             }
         }
 

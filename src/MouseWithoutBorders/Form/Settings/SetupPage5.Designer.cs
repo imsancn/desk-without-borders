@@ -26,7 +26,7 @@ namespace MouseWithoutBorders
             //
             // Title
             //
-            this.titleLabel = this.MakeLabel("设置已完成", 18F, System.Drawing.FontStyle.Bold, new System.Drawing.Rectangle(28, 140, 484, 38), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide);
+            this.titleLabel = this.MakeLabel("Setup Complete", 18F, System.Drawing.FontStyle.Bold, new System.Drawing.Rectangle(28, 140, 484, 38), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide);
             this.titleLabel.Name = "titleLabel";
             //
             // Summary card
@@ -37,12 +37,12 @@ namespace MouseWithoutBorders
             this.label2.Name = "label2";
             this.summaryDivider = this.MakeDivider(new System.Drawing.Rectangle(20, 96, 444, 1), this.summaryCard);
             this.summaryDivider.Name = "summaryDivider";
-            this.tipLabel = this.MakeLabel("提示：可随时从系统托盘图标打开主控制中心或重新运行配对向导", 8.5F, System.Drawing.FontStyle.Regular, new System.Drawing.Rectangle(20, 106, 444, 34), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide, this.summaryCard);
+            this.tipLabel = this.MakeLabel("Tip: Open Settings or re-run the wizard anytime from the system tray icon", 8.5F, System.Drawing.FontStyle.Regular, new System.Drawing.Rectangle(20, 106, 444, 34), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide, this.summaryCard);
             this.tipLabel.Name = "tipLabel";
             //
             // Action button
             //
-            this.DoneButton = this.MakeButton("完成并进入主控制中心", FluentButtonVariant.Success, new System.Drawing.Rectangle(28, 386, 484, 46), this.DoneButtonClick, topWide, 10.5F, System.Drawing.FontStyle.Bold);
+            this.DoneButton = this.MakeButton("Finish & Open Settings", FluentButtonVariant.Success, new System.Drawing.Rectangle(28, 386, 484, 46), this.DoneButtonClick, topWide, 10.5F, System.Drawing.FontStyle.Bold);
             this.DoneButton.Name = "DoneButton";
             //
             // SetupPage5

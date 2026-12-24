@@ -128,7 +128,9 @@ internal static class Encryption
     internal static bool IsKeyValid(string key, out string error)
     {
         error = string.IsNullOrEmpty(key) || key.Length < 16 || Class.PairingKeyCodec.IsEncryptedValue(key)
-            ? "安全密钥长度至少需要 16 个字符（忽略空格），建议先在其中一台电脑上点击“生成新密钥”。"
+            ? Localization.Loc.T(
+                "安全密钥长度至少需要 16 个字符（忽略空格），建议先在其中一台电脑上点击“生成新密钥”。",
+                "The security key must be at least 16 characters long (ignoring spaces). Click \"Generate New Key\" on one of the computers first.")
             : null;
 
         return error == null;

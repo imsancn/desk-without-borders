@@ -31,10 +31,12 @@ using Microsoft.PowerToys.Settings.UI.Library.Utilities;
 // </history>
 using Microsoft.Win32;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 using MouseWithoutBorders.Theme;
 using Settings.UI.Library.Attributes;
 
 using Lock = System.Threading.Lock;
+using Volatile = System.Threading.Volatile;
 using SettingsHelper = Microsoft.PowerToys.Settings.UI.Library.Utilities.Helper;
 
 [module: SuppressMessage("Microsoft.Design", "CA1031:DoNotCatchGeneralExceptionTypes", Scope = "member", Target = "MouseWithoutBorders.Properties.Setting.Values.#LoadIntSetting(System.String,System.Int32)", Justification = "Dotnet port with style preservation")]
@@ -52,6 +54,12 @@ namespace MouseWithoutBorders.Class
         private readonly Lock _loadingSettingsLock = new Lock();
         private readonly Lock _pairingKeyLock = new Lock();
         private readonly Lock _reloadLock = new Lock();
+        private readonly Lock _writeLock = new Lock();
+        private InputSettings _input;
+
+        internal InputSettings Input => Volatile.Read(ref _input);
+
+        private void PublishInput() => Volatile.Write(ref _input, new InputSettings(_properties));
         private readonly IFileSystemWatcher _watcher;
         private readonly TaskScheduler _saveScheduler = TaskScheduler.Default;
         private readonly IPairingKeyCodec _pairingKeyCodec;
@@ -79,7 +87,6 @@ namespace MouseWithoutBorders.Class
         {
             lock (_reloadLock)
             {
-                bool prevPause = PauseInstantSaving;
                 try
                 {
                     if (_properties == null)
@@ -159,25 +166,24 @@ namespace MouseWithoutBorders.Class
 
                         if (settings != null)
                         {
-                            PauseInstantSaving = true;
-                            lock (_loadingSettingsLock)
-                            {
-                                _lastWrittenJson = loadedJson;
-                            }
-
                             ApplyLoadedSettings(
                                 settings,
                                 () => CustomCursor.ShowFakeMouseCursor(int.MinValue, int.MinValue),
                                 () => MachineStuff.MachineMatrix = null,
                                 MachineStuff.SendMachineMatrix,
-                                SaveSettings);
+                                SaveSettings,
+                                loadedJson);
                         }
                     }
                     else
                     {
+                        long sequence;
+                        InputSettings input;
                         lock (_loadingSettingsLock)
                         {
-                            if (_saveSequence > _lastWrittenSequence)
+                            sequence = _saveSequence;
+                            input = _input;
+                            if (PauseInstantSaving || sequence > _lastWrittenSequence)
                             {
                                 return;
                             }
@@ -200,28 +206,21 @@ namespace MouseWithoutBorders.Class
                         var settings = _settingsUtils.DeserializeSettings<MouseWithoutBordersSettings>(rawJson);
                         if (settings != null)
                         {
-                            PauseInstantSaving = true;
-                            lock (_loadingSettingsLock)
-                            {
-                                _lastWrittenJson = rawJson;
-                            }
-
                             ApplyLoadedSettings(
                                 settings,
                                 () => CustomCursor.ShowFakeMouseCursor(int.MinValue, int.MinValue),
                                 () => MachineStuff.MachineMatrix = null,
                                 MachineStuff.SendMachineMatrix,
-                                SaveSettings);
+                                SaveSettings,
+                                rawJson,
+                                sequence,
+                                input);
                         }
                     }
                 }
                 catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
                 {
                     EventLogger.LogEvent($"Failed to read settings: {ex.Message}", System.Diagnostics.EventLogEntryType.Error);
-                }
-                finally
-                {
-                    PauseInstantSaving = prevPause;
                 }
             }
         }
@@ -233,73 +232,86 @@ namespace MouseWithoutBorders.Class
             Action hideFakeMouseCursor,
             Action invalidateMachineMatrix,
             Action sendMachineMatrix,
-            Action saveSettings)
+            Action saveSettings,
+            string loadedJson = null,
+            long? expectedSequence = null,
+            InputSettings expectedInput = null)
         {
-            var last_properties = _properties;
-
-            if (settings.Properties.ThemeMode == null)
+            var next = settings.Properties;
+            next.ThemeMode ??= new StringProperty("System");
+            next.Language ??= new StringProperty("System");
+            string previousTheme, nextTheme, previousLang, nextLang;
+            bool debugChanged, debugMode, matrixChanged, sendMatrix, hideCursor;
+            lock (_loadingSettingsLock)
             {
-                settings.Properties.ThemeMode = new StringProperty("System");
+                // File IO and deserialization raced a local edit. The editor owns
+                // the newer state even if its save has already finished.
+                if (expectedSequence.HasValue && (PauseInstantSaving || expectedSequence != _saveSequence ||
+                    !ReferenceEquals(expectedInput, _input)))
+                {
+                    return;
+                }
+
+                var previous = _properties;
+                _settings = settings;
+                _properties = next;
+                _lastWrittenJson = loadedJson ?? _lastWrittenJson;
+                PublishInput();
+                if (previous == null)
+                {
+                    return;
+                }
+
+                previousTheme = AppThemeModeExtensions.Normalize(previous.ThemeMode?.Value);
+                nextTheme = AppThemeModeExtensions.Normalize(next.ThemeMode?.Value);
+                previousLang = AppLanguageExtensions.Normalize(previous.Language?.Value);
+                nextLang = AppLanguageExtensions.Normalize(next.Language?.Value);
+                debugMode = next.DebugMode;
+                debugChanged = previous.DebugMode != debugMode;
+                hideCursor = previous.DrawMouseCursor && !next.DrawMouseCursor;
+                matrixChanged = !previous.MachineMatrixString.SequenceEqual(next.MachineMatrixString);
+                sendMatrix = matrixChanged || previous.WrapMouse != next.WrapMouse || previous.MatrixOneRow != next.MatrixOneRow;
             }
 
-            _settings = settings;
-            _properties = settings.Properties;
-
-            // Keep track of the need to resend the machine matrix.
-            bool shouldSendMachineMatrix = false;
-
-            // Keep track of the need to save into the settings file.
-            bool shouldSaveNewSettingsValues = false;
-
-            if (last_properties != null)
+            // Matrix and pairing code can acquire the settings lock themselves.
+            // No UI, disk, or connection callbacks under the publication lock.
+            if (!string.Equals(previousTheme, nextTheme, StringComparison.Ordinal))
             {
-                string previousTheme = AppThemeModeExtensions.Normalize(last_properties.ThemeMode?.Value);
-                string nextTheme = AppThemeModeExtensions.Normalize(_properties.ThemeMode?.Value);
-                if (!string.Equals(previousTheme, nextTheme, StringComparison.Ordinal))
-                {
-                    ThemeManager.NotifySettingsReloaded(nextTheme);
-                }
-                // Same as in CheckBoxCircle_CheckedChanged
-                if (last_properties.WrapMouse != _settings.Properties.WrapMouse)
-                {
-                    shouldSendMachineMatrix = true;
-                }
+                ThemeManager.NotifySettingsReloaded(nextTheme);
+            }
 
-                // Same as CheckBoxDrawMouse_CheckedChanged
-                if (last_properties.DrawMouseCursor != _settings.Properties.DrawMouseCursor && !_settings.Properties.DrawMouseCursor)
-                {
-                    hideFakeMouseCursor();
-                }
+            if (!string.Equals(previousLang, nextLang, StringComparison.Ordinal))
+            {
+                LanguageManager.NotifySettingsReloaded(nextLang);
+            }
 
-                // The cursor path reads DrawMouse under _loadingSettingsLock. A writer may
-                // finish replacing last_properties' matrix during that wait, so compare here,
-                // not when adopting the loaded properties above.
-                if (!Enumerable.SequenceEqual(last_properties.MachineMatrixString, _settings.Properties.MachineMatrixString))
-                {
-                    invalidateMachineMatrix(); // Forces read next time it's needed.
-                    shouldSendMachineMatrix = true;
-                }
+            if (debugChanged)
+            {
+                PerformanceDiagnostics.SetEnabled(debugMode);
+            }
 
-                var shouldReopenSockets = UpdateRuntimeKey();
+            if (hideCursor)
+            {
+                hideFakeMouseCursor();
+            }
 
-                if (shouldReopenSockets)
-                {
-                    SocketStuff.InvalidKeyFound = false;
-                    SocketStuff.InvalidKeyFoundOnClientSocket = false;
-                    InitAndCleanup.ReopenSocketDueToReadError = true;
-                    Common.ReopenSockets(true);
-                }
+            if (matrixChanged)
+            {
+                invalidateMachineMatrix();
+            }
 
-                if (shouldSendMachineMatrix)
-                {
-                    sendMachineMatrix();
-                    shouldSaveNewSettingsValues = true;
-                }
+            if (UpdateRuntimeKey())
+            {
+                SocketStuff.InvalidKeyFound = false;
+                SocketStuff.InvalidKeyFoundOnClientSocket = false;
+                InitAndCleanup.ReopenSocketDueToReadError = true;
+                Common.ReopenSockets(true);
+            }
 
-                if (shouldSaveNewSettingsValues)
-                {
-                    saveSettings();
-                }
+            if (sendMatrix)
+            {
+                sendMachineMatrix();
+                saveSettings();
             }
         }
 
@@ -347,25 +359,23 @@ namespace MouseWithoutBorders.Class
             {
                 try
                 {
-                    lock (_loadingSettingsLock)
+                    lock (_writeLock)
                     {
-                        // A newer snapshot may have finished while this task was queued or retrying.
-                        if (sequence < _lastWrittenSequence)
+                        lock (_loadingSettingsLock)
                         {
-                            return;
+                            if (sequence <= _lastWrittenSequence)
+                            {
+                                return;
+                            }
                         }
 
-                        var previousJson = _lastWrittenJson;
-                        _lastWrittenJson = serializedSettings;
-                        try
+                        // A pending sequence suppresses watcher callbacks. Commit the
+                        // JSON and sequence together only after a successful replace.
+                        _settingsUtils.SaveSettings(serializedSettings, MouseWithoutBordersSettings.ModuleName);
+                        lock (_loadingSettingsLock)
                         {
-                            _settingsUtils.SaveSettings(serializedSettings, MouseWithoutBordersSettings.ModuleName);
+                            _lastWrittenJson = serializedSettings;
                             _lastWrittenSequence = sequence;
-                        }
-                        catch
-                        {
-                            _lastWrittenJson = previousJson;
-                            throw;
                         }
                     }
 
@@ -427,7 +437,10 @@ namespace MouseWithoutBorders.Class
 
             lock (_loadingSettingsLock)
             {
-                _lastSaveTask = saveTask;
+                if (_saveSequence == sequence)
+                {
+                    _lastSaveTask = saveTask;
+                }
             }
         }
 
@@ -462,6 +475,7 @@ namespace MouseWithoutBorders.Class
             _settings = settings;
             _properties = settings.Properties;
             _saveScheduler = saveScheduler ?? TaskScheduler.Default;
+            PublishInput();
         }
 
         internal string Username { get; set; }
@@ -494,17 +508,39 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        internal bool IsMyKeyRandom { get; set; }
-
-        internal string MachineMatrixString
+        internal string Language
         {
             get
             {
                 lock (_loadingSettingsLock)
                 {
-                    return string.Join(",", _properties.MachineMatrixString);
+                    return AppLanguageExtensions.Normalize(_properties?.Language?.Value);
                 }
             }
+
+            set
+            {
+                string normalized = AppLanguageExtensions.Normalize(value);
+                lock (_loadingSettingsLock)
+                {
+                    string current = AppLanguageExtensions.Normalize(_properties?.Language?.Value);
+                    if (!string.Equals(current, normalized, StringComparison.Ordinal))
+                    {
+                        _properties.Language = new StringProperty(normalized);
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
+                }
+            }
+        }
+
+        internal bool IsMyKeyRandom { get; set; }
+
+        internal string MachineMatrixString
+        {
+            get => Input.MachineMatrixString;
 
             set => SetMachineMatrix(value.Split(","));
         }
@@ -513,10 +549,8 @@ namespace MouseWithoutBorders.Class
         {
             lock (_loadingSettingsLock)
             {
-                // Capture one properties instance and replace its list in one assignment.
-                // Reload adoption is intentionally not under this lock: MachineStuff takes
-                // McMatrixLock before this lock, so reversing that order could deadlock.
                 _properties.ReplaceMachineMatrixString(machineNames);
+                PublishInput();
                 if (!PauseInstantSaving)
                 {
                     SaveSettings();
@@ -592,18 +626,7 @@ namespace MouseWithoutBorders.Class
 
         internal bool TransferFile
         {
-            get
-            {
-                if (GPOWrapper.GetConfiguredMwbFileTransferEnabledValue() == GpoRuleConfigured.Disabled)
-                {
-                    return false;
-                }
-
-                lock (_loadingSettingsLock)
-                {
-                    return _properties.TransferFile;
-                }
-            }
+            get => !TransferFileIsGpoConfigured && Input.TransferFile;
 
             set
             {
@@ -617,6 +640,7 @@ namespace MouseWithoutBorders.Class
                     if (_properties.TransferFile != value)
                     {
                         _properties.TransferFile = value;
+                        PublishInput();
                         if (!PauseInstantSaving)
                         {
                             SaveSettings();
@@ -632,19 +656,14 @@ namespace MouseWithoutBorders.Class
 
         internal bool MatrixOneRow
         {
-            get
-            {
-                lock (_loadingSettingsLock)
-                {
-                    return _properties.MatrixOneRow;
-                }
-            }
+            get => Input.MatrixOneRow;
 
             set
             {
                 lock (_loadingSettingsLock)
                 {
                     _properties.MatrixOneRow = value;
+                    PublishInput();
                     if (!PauseInstantSaving)
                     {
                         SaveSettings();
@@ -655,19 +674,14 @@ namespace MouseWithoutBorders.Class
 
         internal bool MatrixCircle
         {
-            get
-            {
-                lock (_loadingSettingsLock)
-                {
-                    return _properties.WrapMouse;
-                }
-            }
+            get => Input.MatrixCircle;
 
             set
             {
                 lock (_loadingSettingsLock)
                 {
                     _properties.WrapMouse = value;
+                    PublishInput();
                     if (!PauseInstantSaving)
                     {
                         SaveSettings();
@@ -678,19 +692,14 @@ namespace MouseWithoutBorders.Class
 
         internal int EasyMouse
         {
-            get
-            {
-                lock (_loadingSettingsLock)
-                {
-                    return _properties.EasyMouse.Value;
-                }
-            }
+            get => Input.EasyMouse;
 
             set
             {
                 lock (_loadingSettingsLock)
                 {
                     _properties.EasyMouse.Value = value;
+                    PublishInput();
                     if (!PauseInstantSaving)
                     {
                         // Easy Mouse can be enabled or disabled through a shortcut, so a save is required.
@@ -702,13 +711,7 @@ namespace MouseWithoutBorders.Class
 
         internal bool BlockMouseAtCorners
         {
-            get
-            {
-                lock (_loadingSettingsLock)
-                {
-                    return _properties.BlockMouseAtScreenCorners;
-                }
-            }
+            get => Input.BlockMouseAtCorners;
 
             set
             {
@@ -717,6 +720,7 @@ namespace MouseWithoutBorders.Class
                     if (_properties.BlockMouseAtScreenCorners != value)
                     {
                         _properties.BlockMouseAtScreenCorners = value;
+                        PublishInput();
                         if (!PauseInstantSaving)
                         {
                             SaveSettings();
@@ -728,19 +732,14 @@ namespace MouseWithoutBorders.Class
 
         internal bool DisableEasyMouseWhenForegroundWindowIsFullscreen
         {
-            get
-            {
-                lock (_loadingSettingsLock)
-                {
-                    return _properties.DisableEasyMouseWhenForegroundWindowIsFullscreen;
-                }
-            }
+            get => Input.DisableEasyMouseWhenForegroundWindowIsFullscreen;
 
             set
             {
                 lock (_loadingSettingsLock)
                 {
                     _properties.DisableEasyMouseWhenForegroundWindowIsFullscreen = value;
+                    PublishInput();
                 }
             }
         }
@@ -760,6 +759,7 @@ namespace MouseWithoutBorders.Class
                 lock (_loadingSettingsLock)
                 {
                     _properties.EasyMouseFullscreenSwitchBlockExcludedApps.Value = value;
+                    PublishInput();
                 }
             }
         }
@@ -948,13 +948,7 @@ namespace MouseWithoutBorders.Class
 
         internal bool HideMouse
         {
-            get
-            {
-                lock (_loadingSettingsLock)
-                {
-                    return _properties.HideMouseAtScreenEdge;
-                }
-            }
+            get => Input.HideMouse;
 
             set
             {
@@ -963,6 +957,7 @@ namespace MouseWithoutBorders.Class
                     if (_properties.HideMouseAtScreenEdge != value)
                     {
                         _properties.HideMouseAtScreenEdge = value;
+                        PublishInput();
                         if (!PauseInstantSaving)
                         {
                             SaveSettings();
@@ -1014,13 +1009,7 @@ namespace MouseWithoutBorders.Class
 
         internal bool MoveMouseRelatively
         {
-            get
-            {
-                lock (_loadingSettingsLock)
-                {
-                    return _properties.MoveMouseRelatively;
-                }
-            }
+            get => Input.MoveMouseRelatively;
 
             set
             {
@@ -1029,6 +1018,7 @@ namespace MouseWithoutBorders.Class
                     if (_properties.MoveMouseRelatively != value)
                     {
                         _properties.MoveMouseRelatively = value;
+                        PublishInput();
                         if (!PauseInstantSaving)
                         {
                             SaveSettings();
@@ -1149,13 +1139,7 @@ namespace MouseWithoutBorders.Class
 
         internal int HotKeySwitchMachine
         {
-            get
-            {
-                lock (_loadingSettingsLock)
-                {
-                    return _properties.HotKeySwitchMachine.Value;
-                }
-            }
+            get => Input.HotKeySwitchMachine;
 
             set
             {
@@ -1164,6 +1148,7 @@ namespace MouseWithoutBorders.Class
                     if (_properties.HotKeySwitchMachine.Value != value)
                     {
                         _properties.HotKeySwitchMachine.Value = value;
+                        PublishInput();
                         if (!PauseInstantSaving)
                         {
                             SaveSettings();
@@ -1188,6 +1173,7 @@ namespace MouseWithoutBorders.Class
                 lock (_loadingSettingsLock)
                 {
                     _properties.Switch2AllPCShortcut = value;
+                    PublishInput();
                 }
             }
         }
@@ -1207,6 +1193,7 @@ namespace MouseWithoutBorders.Class
                 lock (_loadingSettingsLock)
                 {
                     _properties.ToggleEasyMouseShortcut = value;
+                    PublishInput();
                 }
             }
         }
@@ -1226,6 +1213,7 @@ namespace MouseWithoutBorders.Class
                 lock (_loadingSettingsLock)
                 {
                     _properties.LockMachineShortcut = value;
+                    PublishInput();
                 }
             }
         }
@@ -1245,6 +1233,7 @@ namespace MouseWithoutBorders.Class
                 lock (_loadingSettingsLock)
                 {
                     _properties.ReconnectShortcut = value;
+                    PublishInput();
                 }
             }
         }
@@ -1282,13 +1271,7 @@ namespace MouseWithoutBorders.Class
 
         internal bool DrawMouse
         {
-            get
-            {
-                lock (_loadingSettingsLock)
-                {
-                    return _properties.DrawMouseCursor;
-                }
-            }
+            get => Input.DrawMouse;
 
             set
             {
@@ -1297,6 +1280,7 @@ namespace MouseWithoutBorders.Class
                     if (_properties.DrawMouseCursor != value)
                     {
                         _properties.DrawMouseCursor = value;
+                        PublishInput();
                         if (!PauseInstantSaving)
                         {
                             SaveSettings();
@@ -1513,29 +1497,37 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        private int? machineId;
+        // DesMachineID also uses the persisted field when changing desktops.
+        // Once chosen, keep the runtime identity stable until explicit reassignment.
+        private int machineId;
 
         internal int MachineId
         {
             get
             {
-                lock (_loadingSettingsLock)
+                int current = Volatile.Read(ref machineId);
+                if (current != 0)
                 {
-                    machineId ??= (machineId = _properties.MachineID.Value).Value;
-
-                    if (machineId == 0)
-                    {
-                        var newMachineId = Encryption.Ran.Next();
-                        _properties.MachineID.Value = newMachineId;
-                        machineId = newMachineId;
-                        if (!PauseInstantSaving)
-                        {
-                            SaveSettings();
-                        }
-                    }
+                    return current;
                 }
 
-                return machineId.Value;
+                lock (_loadingSettingsLock)
+                {
+                    if (machineId == 0)
+                    {
+                        current = _properties.MachineID.Value;
+                        if (current == 0)
+                        {
+                            MachineId = Encryption.Ran.Next(1, int.MaxValue);
+                        }
+                        else
+                        {
+                            Volatile.Write(ref machineId, current);
+                        }
+                    }
+
+                    return machineId;
+                }
             }
 
             set
@@ -1543,7 +1535,7 @@ namespace MouseWithoutBorders.Class
                 lock (_loadingSettingsLock)
                 {
                     _properties.MachineID.Value = value;
-                    machineId = value;
+                    Volatile.Write(ref machineId, value);
                     if (!PauseInstantSaving)
                     {
                         SaveSettings();
@@ -1678,6 +1670,39 @@ namespace MouseWithoutBorders.Class
                             SaveSettings();
                         }
                     }
+                }
+            }
+        }
+
+        internal bool DebugMode
+        {
+            get
+            {
+                lock (_loadingSettingsLock)
+                {
+                    return _properties.DebugMode;
+                }
+            }
+
+            set
+            {
+                bool changed = false;
+                lock (_loadingSettingsLock)
+                {
+                    if (_properties.DebugMode != value)
+                    {
+                        _properties.DebugMode = value;
+                        changed = true;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
+                }
+
+                if (changed)
+                {
+                    PerformanceDiagnostics.SetEnabled(value);
                 }
             }
         }

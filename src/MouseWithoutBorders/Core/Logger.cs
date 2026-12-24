@@ -39,6 +39,9 @@ internal static class Logger
     private static readonly string[] AllLogs = new string[MAX_LOG];
     private static readonly Lock AllLogsLock = new();
     private static int allLogsIndex;
+    private static long _memoryLogSequence;
+
+    internal static long MemoryLogSequence => Volatile.Read(ref _memoryLogSequence);
 
     // used for throttling the number of exceptions that get logged
     // so that high-volume exceptions don't flood the logs
@@ -50,10 +53,10 @@ internal static class Logger
     private static PackageMonitor lastPackageSent;
     private static PackageMonitor lastPackageReceived;
 
-    internal static void TelemetryLogTrace(string log, SeverityLevel severityLevel, bool flush = false)
+    internal static void TelemetryLogTrace(string log, SeverityLevel severityLevel, bool flush = false, [CallerMemberName] string memberName = "", [CallerFilePath] string sourceFilePath = "", [CallerLineNumber] int sourceLineNumber = 0)
     {
         var logCount = Logger.LogCounter.AddOrUpdate(log, 1, (key, value) => value + 1);
-        Logger.Log(log);
+        Logger.LogCore(log, severityLevel, clearLog: false, memberName, sourceFilePath, sourceLineNumber);
     }
 
     private static void Log(string format, params object[] args)
@@ -63,19 +66,81 @@ internal static class Logger
 
     internal static void Log(string log, bool clearLog = false, [CallerMemberName] string memberName = "", [CallerFilePath] string sourceFilePath = "", [CallerLineNumber] int sourceLineNumber = 0)
     {
+        Logger.LogCore(log, SeverityLevel.Information, clearLog, memberName, sourceFilePath, sourceLineNumber);
+    }
+
+    private static void LogCore(string log, SeverityLevel level, bool clearLog, string memberName, string sourceFilePath, int sourceLineNumber)
+    {
         log = DateTime.Now.ToString("MM/dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + $"({Thread.CurrentThread.ManagedThreadId})" + log;
 
-        ManagedCommon.Logger.LogInfo(log, memberName, sourceFilePath, sourceLineNumber);
+        switch (level)
+        {
+            case SeverityLevel.Error:
+                ManagedCommon.Logger.LogError(log, memberName, sourceFilePath, sourceLineNumber);
+                break;
+            case SeverityLevel.Warning:
+                ManagedCommon.Logger.LogWarning(log, memberName, sourceFilePath, sourceLineNumber);
+                break;
+            default:
+                ManagedCommon.Logger.LogInfo(log, memberName, sourceFilePath, sourceLineNumber);
+                break;
+        }
+
         lock (AllLogsLock)
         {
             if (clearLog)
             {
+                Array.Clear(AllLogs, 0, AllLogs.Length);
                 allLogsIndex = 0;
             }
 
             AllLogs[allLogsIndex] = log;
             allLogsIndex = (allLogsIndex + 1) % MAX_LOG;
+            Interlocked.Increment(ref _memoryLogSequence);
         }
+    }
+
+    internal static IReadOnlyList<string> GetRecentMemoryLogs(int maxCount = 2000)
+    {
+        if (maxCount <= 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        var items = new List<string>(Math.Min(maxCount, MAX_LOG));
+        lock (AllLogsLock)
+        {
+            int idx = allLogsIndex;
+            for (int i = 0; i < MAX_LOG; i++)
+            {
+                string entry = AllLogs[idx];
+                if (!string.IsNullOrEmpty(entry))
+                {
+                    items.Add(entry);
+                }
+
+                idx = (idx + 1) % MAX_LOG;
+            }
+        }
+
+        if (items.Count > maxCount)
+        {
+            items.RemoveRange(0, items.Count - maxCount);
+        }
+
+        var currentKey = Encryption.MyKey;
+        if (!string.IsNullOrEmpty(currentKey))
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].Contains(currentKey, StringComparison.Ordinal))
+                {
+                    items[i] = items[i].Replace(currentKey, "<private_data>", StringComparison.Ordinal);
+                }
+            }
+        }
+
+        return items;
     }
 
     internal static void Log(Exception e, [CallerMemberName] string memberName = "", [CallerFilePath] string sourceFilePath = "", [CallerLineNumber] int sourceLineNumber = 0)
@@ -84,7 +149,7 @@ internal static class Logger
         {
             var exText = FormatException(e);
 
-            Logger.Log($"!Exception!: {exText}", memberName, sourceFilePath, sourceLineNumber);
+            Logger.LogCore($"!Exception!: {exText}", SeverityLevel.Error, clearLog: false, memberName, sourceFilePath, sourceLineNumber);
 
             if (DateTime.UtcNow.Hour != lastHour)
             {

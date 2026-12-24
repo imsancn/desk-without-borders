@@ -10,6 +10,7 @@ using System.Windows.Forms;
 
 using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Controls.Fluent;
+using MouseWithoutBorders.Localization;
 using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
@@ -31,6 +32,8 @@ namespace MouseWithoutBorders
         private Point _mouseDownLocation;
         private RectangleF _closeRect;
         private RectangleF _nameRect;
+        private string _ipAddress = string.Empty;
+        private string _allIpAddressesTooltip = string.Empty;
         private string _lastTooltip;
 
         internal Machine()
@@ -154,6 +157,37 @@ namespace MouseWithoutBorders
         }
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        internal string IpAddress
+        {
+            get => _ipAddress;
+            set
+            {
+                string next = (value ?? string.Empty).Trim();
+                if (!string.Equals(_ipAddress, next, StringComparison.Ordinal))
+                {
+                    _ipAddress = next;
+                    UpdateCursorAndTooltip();
+                    Invalidate();
+                }
+            }
+        }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        internal string AllIpAddressesTooltip
+        {
+            get => _allIpAddressesTooltip;
+            set
+            {
+                string next = (value ?? string.Empty).Trim();
+                if (!string.Equals(_allIpAddressesTooltip, next, StringComparison.Ordinal))
+                {
+                    _allIpAddressesTooltip = next;
+                    UpdateCursorAndTooltip();
+                }
+            }
+        }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         internal SocketStatus StatusClient
         {
             get => _statusClient;
@@ -242,6 +276,13 @@ namespace MouseWithoutBorders
             Invalidate();
         }
 
+        internal void ApplyLanguage()
+        {
+            _lastTooltip = string.Empty;
+            UpdateCursorAndTooltip();
+            Invalidate();
+        }
+
         private bool IsEmptySlot => !_machineEnabled && !_localhost && string.IsNullOrWhiteSpace(textBoxName.Text);
 
         private bool IsDiscoveredDisabledSlot => !_machineEnabled && !_localhost && !string.IsNullOrWhiteSpace(textBoxName.Text);
@@ -293,32 +334,39 @@ namespace MouseWithoutBorders
 
                 if (_localhost)
                 {
-                    var localItem = new ToolStripMenuItem("本机（拖动可调整位置）") { Enabled = false };
+                    var localItem = new ToolStripMenuItem(Loc.T("本机（拖动可调整位置）", "This PC (drag to reorder)")) { Enabled = false };
                     contextMenu.Items.Add(localItem);
+                    if (!string.IsNullOrWhiteSpace(_ipAddress))
+                    {
+                        var copyIpItem = new ToolStripMenuItem(Loc.F("复制 IP 地址（{0}）", "Copy IP Address ({0})", _ipAddress));
+                        copyIpItem.Click += (_, _) => CopyIpToClipboard();
+                        contextMenu.Items.Add(copyIpItem);
+                    }
+
                     return;
                 }
 
                 if (IsEmptySlot)
                 {
-                    var pairItem = new ToolStripMenuItem("通过 IP 配对电脑...");
+                    var pairItem = new ToolStripMenuItem(Loc.T("通过 IP 配对电脑...", "Pair PC by IP..."));
                     pairItem.Click += (_, _) => AddPeerRequested?.Invoke(this, EventArgs.Empty);
                     contextMenu.Items.Add(pairItem);
 
-                    var manualItem = new ToolStripMenuItem("手动输入电脑名");
+                    var manualItem = new ToolStripMenuItem(Loc.T("手动输入电脑名", "Enter PC Name Manually"));
                     manualItem.Click += (_, _) => BeginNameEdit();
                     contextMenu.Items.Add(manualItem);
                 }
                 else if (IsDiscoveredDisabledSlot)
                 {
-                    var enableItem = new ToolStripMenuItem("启用此电脑");
+                    var enableItem = new ToolStripMenuItem(Loc.T("启用此电脑", "Enable This PC"));
                     enableItem.Click += (_, _) => MachineEnabled = true;
                     contextMenu.Items.Add(enableItem);
 
-                    var pairItem = new ToolStripMenuItem("通过 IP 配对...");
+                    var pairItem = new ToolStripMenuItem(Loc.T("通过 IP 配对...", "Pair by IP..."));
                     pairItem.Click += (_, _) => AddPeerRequested?.Invoke(this, EventArgs.Empty);
                     contextMenu.Items.Add(pairItem);
 
-                    var clearItem = new ToolStripMenuItem("清空槽位");
+                    var clearItem = new ToolStripMenuItem(Loc.T("清空槽位", "Clear Slot"));
                     clearItem.Click += (_, _) =>
                     {
                         textBoxName.Text = string.Empty;
@@ -331,19 +379,26 @@ namespace MouseWithoutBorders
                 {
                     if (_editable)
                     {
-                        var editItem = new ToolStripMenuItem("编辑电脑名称");
+                        var editItem = new ToolStripMenuItem(Loc.T("编辑电脑名称", "Edit PC Name"));
                         editItem.Click += (_, _) => BeginNameEdit();
                         contextMenu.Items.Add(editItem);
                     }
 
-                    var pairItem = new ToolStripMenuItem("重新通过 IP 配对...");
+                    var pairItem = new ToolStripMenuItem(Loc.T("重新通过 IP 配对...", "Re-pair by IP..."));
                     pairItem.Click += (_, _) => AddPeerRequested?.Invoke(this, EventArgs.Empty);
                     contextMenu.Items.Add(pairItem);
+
+                    if (!string.IsNullOrWhiteSpace(_ipAddress))
+                    {
+                        var copyIpItem = new ToolStripMenuItem(Loc.F("复制 IP 地址（{0}）", "Copy IP Address ({0})", _ipAddress));
+                        copyIpItem.Click += (_, _) => CopyIpToClipboard();
+                        contextMenu.Items.Add(copyIpItem);
+                    }
 
                     if (CanRemove)
                     {
                         contextMenu.Items.Add(new ToolStripSeparator());
-                        var removeItem = new ToolStripMenuItem("移除此电脑");
+                        var removeItem = new ToolStripMenuItem(Loc.T("移除此电脑", "Remove This PC"));
                         removeItem.Click += (_, _) => RemoveSlot();
                         contextMenu.Items.Add(removeItem);
                     }
@@ -351,6 +406,23 @@ namespace MouseWithoutBorders
             };
 
             ContextMenuStrip = contextMenu;
+        }
+
+        private void CopyIpToClipboard()
+        {
+            if (string.IsNullOrWhiteSpace(_ipAddress))
+            {
+                return;
+            }
+
+            try
+            {
+                System.Windows.Forms.Clipboard.SetText(_ipAddress);
+            }
+            catch
+            {
+                // Ignore clipboard lock errors.
+            }
         }
 
         private void RemoveSlot()
@@ -369,25 +441,31 @@ namespace MouseWithoutBorders
         private void UpdateCursorAndTooltip()
         {
             string tip;
+            string nameText = textBoxName.Text.Trim();
+            string ipDisplay = _localhost && !string.IsNullOrWhiteSpace(_allIpAddressesTooltip)
+                ? _allIpAddressesTooltip
+                : _ipAddress;
+            string ipSuffix = !string.IsNullOrWhiteSpace(ipDisplay) ? $" ({ipDisplay})" : string.Empty;
+
             if (_localhost)
             {
-                tip = "本机 — 拖动卡片可调整与其他电脑的物理摆放顺序。";
+                tip = Loc.F("{0}{1} — 本机，拖动卡片可调整与其他电脑的物理摆放顺序。", "{0}{1} — This PC. Drag to match physical screen layout.", nameText, ipSuffix);
             }
             else if (IsEmptySlot)
             {
-                tip = "点击通过 IP 快速配对电脑（右键可手动输入电脑名）";
+                tip = Loc.T("点击通过 IP 快速配对电脑（右键可手动输入电脑名）", "Click to pair a PC by IP (right-click to enter name manually)");
             }
             else if (IsDiscoveredDisabledSlot)
             {
-                tip = $"已发现设备 {textBoxName.Text.Trim()}，点击可启用并加入矩阵。";
+                tip = Loc.F("已发现设备 {0}{1}，点击可启用并加入矩阵。", "Discovered {0}{1}. Click to enable and add to matrix.", nameText, ipSuffix);
             }
             else if (IsConnected)
             {
-                tip = $"{textBoxName.Text.Trim()} — 已连接，拖动卡片可调整物理摆放顺序。";
+                tip = Loc.F("{0}{1} — 已连接，拖动卡片可调整物理摆放顺序。", "{0}{1} — Connected. Drag to reorder.", nameText, ipSuffix);
             }
             else
             {
-                tip = $"{textBoxName.Text.Trim()} — 拖动可调整位置；右上角 × 可移除此槽位。";
+                tip = Loc.F("{0}{1} — 拖动可调整位置；右上角 × 可移除此槽位。", "{0}{1} — Drag to reorder; click × to remove.", nameText, ipSuffix);
             }
 
             if (!string.Equals(_lastTooltip, tip, StringComparison.Ordinal))
@@ -418,12 +496,12 @@ namespace MouseWithoutBorders
         {
             if (_localhost)
             {
-                return ("本机", p.AccentSoft, p.Accent, p.Accent);
+                return (Loc.T("本机", "This PC"), p.AccentSoft, p.Accent, p.Accent);
             }
 
             if (IsDiscoveredDisabledSlot)
             {
-                return ("点击启用", p.DisabledBg, p.MutedText, p.MutedText);
+                return (Loc.T("点击启用", "Click to enable"), p.DisabledBg, p.MutedText, p.MutedText);
             }
 
             bool clientConnected = _statusClient == SocketStatus.Connected;
@@ -431,30 +509,30 @@ namespace MouseWithoutBorders
 
             if (clientConnected && serverConnected)
             {
-                return ("已连接 ↔", p.SuccessBg, p.Success, p.Success);
+                return (Loc.T("已连接 ↔", "Connected ↔"), p.SuccessBg, p.Success, p.Success);
             }
 
             if (clientConnected)
             {
-                return ("已连接 →", p.SuccessBg, p.Success, p.Success);
+                return (Loc.T("已连接 →", "Connected →"), p.SuccessBg, p.Success, p.Success);
             }
 
             if (serverConnected)
             {
-                return ("已连接 ←", p.SuccessBg, p.Success, p.Success);
+                return (Loc.T("已连接 ←", "Connected ←"), p.SuccessBg, p.Success, p.Success);
             }
 
             SocketStatus dominant = _statusClient >= _statusServer ? _statusClient : _statusServer;
             return dominant switch
             {
-                SocketStatus.InvalidKey => ("密钥不匹配", p.ErrorBg, p.Error, p.Error),
-                SocketStatus.Timeout => ("连接超时", p.ErrorBg, p.Error, p.Error),
-                SocketStatus.Error or SocketStatus.SendError => ("连接错误", p.ErrorBg, p.Error, p.Error),
-                SocketStatus.Connecting => ("连接中...", p.WarnBg, p.Warn, p.Warn),
-                SocketStatus.Handshaking => ("握手中...", p.WarnBg, p.Warn, p.Warn),
-                SocketStatus.Resolving => ("解析中...", p.WarnBg, p.Warn, p.Warn),
-                SocketStatus.ForceClosed => ("已断开", p.DisabledBg, p.MutedText, p.MutedText),
-                _ => ("等待连接", p.DisabledBg, p.MutedText, p.MutedText),
+                SocketStatus.InvalidKey => (Loc.T("密钥不匹配", "Key mismatch"), p.ErrorBg, p.Error, p.Error),
+                SocketStatus.Timeout => (Loc.T("连接超时", "Timed out"), p.ErrorBg, p.Error, p.Error),
+                SocketStatus.Error or SocketStatus.SendError => (Loc.T("连接错误", "Error"), p.ErrorBg, p.Error, p.Error),
+                SocketStatus.Connecting => (Loc.T("连接中...", "Connecting..."), p.WarnBg, p.Warn, p.Warn),
+                SocketStatus.Handshaking => (Loc.T("握手中...", "Handshaking..."), p.WarnBg, p.Warn, p.Warn),
+                SocketStatus.Resolving => (Loc.T("解析中...", "Resolving..."), p.WarnBg, p.Warn, p.Warn),
+                SocketStatus.ForceClosed => (Loc.T("已断开", "Disconnected"), p.DisabledBg, p.MutedText, p.MutedText),
+                _ => (Loc.T("等待连接", "Waiting"), p.DisabledBg, p.MutedText, p.MutedText),
             };
         }
 
@@ -683,7 +761,7 @@ namespace MouseWithoutBorders
             using var titleFont = ThemePalette.CreateUiFont(compact ? 8.25f : 8.75f, FontStyle.Bold);
             TextRenderer.DrawText(
                 g,
-                "通过 IP 配对",
+                Loc.T("通过 IP 配对", "Pair by IP"),
                 titleFont,
                 labelRect,
                 _hovered ? p.Accent : p.Text,
@@ -760,36 +838,50 @@ namespace MouseWithoutBorders
                 _closeRect = RectangleF.Empty;
             }
 
-            // Compute non-overlapping vertical bands bottom-up so monitor, name, and status pill never collide even at compact heights.
-            bool compact = cardRect.Height < 120f * s;
+            // Compute non-overlapping vertical bands bottom-up so monitor, name, IP, and status pill never collide even at compact heights.
+            bool compact = cardRect.Height < 126f * s;
+            bool hasIp = !string.IsNullOrWhiteSpace(_ipAddress);
             float cx = cardRect.X + (cardRect.Width / 2f);
 
             using var pillFont = ThemePalette.CreateUiFont(compact ? 7.25f : 7.75f, FontStyle.Bold);
             Size textSize = TextRenderer.MeasureText(statusText, pillFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
             float pillW = Math.Min(cardRect.Width - (16f * s), textSize.Width + (14f * s));
             float pillH = Math.Max(compact ? 18f * s : 20f * s, textSize.Height + (compact ? 4f * s : 6f * s));
-            float bottomPad = compact ? 6f * s : 11f * s;
+            float bottomPad = compact ? 6f * s : 10f * s;
             float pillTop = cardRect.Bottom - pillH - bottomPad;
 
-            float nameH = compact ? 18f * s : 21f * s;
-            float nameToPillGap = compact ? 3f * s : 5f * s;
-            float nameY = pillTop - nameToPillGap - nameH;
-            _nameRect = new RectangleF(cardRect.X + (8f * s), nameY, Math.Max(10f, cardRect.Width - (16f * s)), nameH);
-
-            // Clamp pill strictly below name rect under all circumstances.
-            if (pillTop < _nameRect.Bottom + (2f * s))
+            RectangleF ipRect = RectangleF.Empty;
+            float nameBottom;
+            if (hasIp)
             {
-                pillTop = _nameRect.Bottom + (2f * s);
+                float ipH = compact ? 14f * s : 16f * s;
+                float ipToPillGap = compact ? 3f * s : 5f * s;
+                ipRect = new RectangleF(cardRect.X + (6f * s), pillTop - ipToPillGap - ipH, Math.Max(10f, cardRect.Width - (12f * s)), ipH);
+                nameBottom = ipRect.Top - (compact ? 1f * s : 2f * s);
+            }
+            else
+            {
+                nameBottom = pillTop - (compact ? 3f * s : 5f * s);
+            }
+
+            float nameH = compact ? 17f * s : 20f * s;
+            _nameRect = new RectangleF(cardRect.X + (8f * s), nameBottom - nameH, Math.Max(10f, cardRect.Width - (16f * s)), nameH);
+
+            // Clamp pill strictly below name/IP rects under all circumstances.
+            float minPillTop = hasIp ? ipRect.Bottom + (2f * s) : _nameRect.Bottom + (2f * s);
+            if (pillTop < minPillTop)
+            {
+                pillTop = minPillTop;
             }
 
             var pillRect = new RectangleF(cx - (pillW / 2f), pillTop, pillW, pillH);
 
             // Vector monitor glyph centered in remaining top band above computer name.
             float topPad = compact ? 6f * s : 10f * s;
-            float monToNameGap = compact ? 4f * s : 6f * s;
-            float neckLen = compact ? 4f * s : 6f * s;
+            float monToNameGap = compact ? 3f * s : 5f * s;
+            float neckLen = compact ? 4f * s : 5f * s;
             float maxMonAreaH = Math.Max(14f * s, _nameRect.Top - monToNameGap - (cardRect.Top + topPad));
-            float monH = Math.Clamp(maxMonAreaH - neckLen, 14f * s, 30f * s);
+            float monH = Math.Clamp(maxMonAreaH - neckLen, 14f * s, 28f * s);
             float monW = Math.Min(cardRect.Width * 0.42f, monH * 1.52f);
             float totalMonH = monH + neckLen;
             float monTop = cardRect.Top + topPad + Math.Max(0f, (maxMonAreaH - totalMonH) / 2f);
@@ -830,7 +922,7 @@ namespace MouseWithoutBorders
             if (!_editingName)
             {
                 string displayName = string.IsNullOrWhiteSpace(textBoxName.Text)
-                    ? (_editable ? "点击输入名称" : "未命名")
+                    ? (_editable ? Loc.T("点击输入名称", "Click to name") : Loc.T("未命名", "Unnamed"))
                     : textBoxName.Text.Trim();
                 Color nameColor = string.IsNullOrWhiteSpace(textBoxName.Text) ? p.MutedText : p.Text;
                 using var nameFont = ThemePalette.CreateUiFont(compact ? 8.5f : 9f, FontStyle.Bold);
@@ -840,6 +932,19 @@ namespace MouseWithoutBorders
                     nameFont,
                     Rectangle.Round(_nameRect),
                     nameColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+
+            // IP address line
+            if (hasIp)
+            {
+                using var ipFont = ThemePalette.CreateMonoFont(compact ? 7.25f : 7.75f);
+                TextRenderer.DrawText(
+                    g,
+                    _ipAddress,
+                    ipFont,
+                    Rectangle.Round(ipRect),
+                    p.MutedText,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
 

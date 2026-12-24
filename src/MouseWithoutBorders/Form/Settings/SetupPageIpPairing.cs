@@ -11,6 +11,7 @@ using System.Windows.Forms;
 using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
@@ -34,6 +35,8 @@ namespace MouseWithoutBorders
         private int _secondsRemaining;
         private int _connectPollTicks;
         private string _pairedPeerName;
+        private PairingChallengeInfo _lastChallenge;
+        private string _lastFailureMessage;
         private bool _isRunning;
         private bool _transitioned;
         private CodeState _codeState = CodeState.Handshake;
@@ -65,10 +68,10 @@ namespace MouseWithoutBorders
             _pillLabel.Name = "pillLabel";
             SetBanner(_pillCard, _pillLabel, WizardBannerKind.Success);
 
-            _titleLabel = MakeLabel("正在发起配对", 17F, FontStyle.Bold, new Rectangle(0, 52, 540, 36), ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide);
+            _titleLabel = MakeLabel(Loc.T("正在发起配对", "Starting Pairing"), 17F, FontStyle.Bold, new Rectangle(0, 52, 540, 36), ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide);
             _titleLabel.Name = "titleLabel";
 
-            _targetLabel = MakeLabel($"目标电脑：{_targetHost}", 9.25F, FontStyle.Regular, new Rectangle(28, 90, 484, 22), ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide);
+            _targetLabel = MakeLabel(Loc.F("目标电脑：{0}", "Target PC: {0}", _targetHost), 9.25F, FontStyle.Regular, new Rectangle(28, 90, 484, 22), ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide);
             _targetLabel.Name = "targetLabel";
             _targetLabel.AutoEllipsis = true;
 
@@ -78,7 +81,7 @@ namespace MouseWithoutBorders
                 Bounds = S(new Rectangle(28, 126, 484, 150)),
                 Anchor = topWide,
                 ShowBadge = false,
-                CaptionText = "正在建立安全握手...",
+                CaptionText = Loc.T("正在建立安全握手...", "Establishing secure handshake..."),
                 CodeText = "··· ···",
                 StatusText = string.Empty,
             };
@@ -86,11 +89,11 @@ namespace MouseWithoutBorders
 
             _statusCard = MakeCard(new Rectangle(28, 292, 484, 84), subSurface: true);
             _statusCard.Name = "statusCard";
-            _statusLabel = MakeLabel($"正在连接「{_targetHost}」...", 9.5F, FontStyle.Regular, new Rectangle(16, 8, 452, 68), ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide, _statusCard);
+            _statusLabel = MakeLabel(Loc.F("正在连接「{0}」...", "Connecting to \"{0}\"...", _targetHost), 9.5F, FontStyle.Regular, new Rectangle(16, 8, 452, 68), ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide, _statusCard);
             _statusLabel.Name = "statusLabel";
             SetBanner(_statusCard, _statusLabel, WizardBannerKind.Info);
 
-            _actionButton = MakeButton("取消配对", FluentButtonVariant.Secondary, new Rectangle(28, 396, 484, 46), ActionButtonClick, topWide, 10.5F, FontStyle.Bold);
+            _actionButton = MakeButton(Loc.T("取消配对", "Cancel"), FluentButtonVariant.Secondary, new Rectangle(28, 396, 484, 46), ActionButtonClick, topWide, 10.5F, FontStyle.Bold);
             _actionButton.Name = "actionButton";
 
             _countdownTimer = new System.Windows.Forms.Timer { Interval = 1000 };
@@ -106,6 +109,54 @@ namespace MouseWithoutBorders
         {
             base.ApplyTheme(palette);
             RefreshCodeColor();
+        }
+
+        internal override void ApplyLanguage()
+        {
+            base.ApplyLanguage();
+            switch (_codeState)
+            {
+                case CodeState.Handshake:
+                    _titleLabel.Text = Loc.T("正在发起配对", "Starting Pairing");
+                    _targetLabel.Text = Loc.F("目标电脑：{0}", "Target PC: {0}", _targetHost);
+                    _codeBox.CaptionText = Loc.T("正在建立安全握手...", "Establishing secure handshake...");
+                    _statusLabel.Text = Loc.F("正在连接「{0}」...", "Connecting to \"{0}\"...", _targetHost);
+                    _actionButton.Text = Loc.T("取消配对", "Cancel");
+                    break;
+                case CodeState.Waiting:
+                    _titleLabel.Text = Loc.T("等待对方确认", "Waiting for Confirmation");
+                    if (_lastChallenge != null)
+                    {
+                        _targetLabel.Text = Loc.F("对方电脑：{0}（{1}）", "Peer PC: {0} ({1})", _lastChallenge.PeerMachineName, _lastChallenge.PeerIp);
+                        SetStatus(
+                            Loc.F("请在对方电脑「{0}」上核对验证码并点击「同意配对」。", "Verify the code on \"{0}\" and click Accept.", _lastChallenge.PeerMachineName),
+                            WizardBannerKind.Info);
+                    }
+
+                    _codeBox.CaptionText = Loc.T("配对验证码（请确认对方屏幕显示相同数字）", "Verification Code (match with peer screen)");
+                    _codeBox.StatusText = _secondsRemaining > 0
+                        ? Loc.F("等待对方点击「同意配对」（剩余 {0}s）", "Waiting for peer to accept ({0}s left)", _secondsRemaining)
+                        : Loc.T("等待超时...", "Timed out...");
+                    _actionButton.Text = Loc.T("取消配对", "Cancel");
+                    break;
+                case CodeState.Success:
+                    _titleLabel.Text = Loc.T("对方已确认", "Confirmed by Peer");
+                    _codeBox.CaptionText = Loc.T("安全密钥同步完成", "Security Key Synced");
+                    SetStatus(
+                        Loc.F("对方已确认，正在与「{0}」建立加密连接...", "Confirmed. Connecting securely to \"{0}\"...", _pairedPeerName),
+                        WizardBannerKind.Success);
+                    break;
+                case CodeState.Error:
+                    _titleLabel.Text = Loc.T("配对未完成", "Pairing Incomplete");
+                    _codeBox.CaptionText = Loc.T("配对失败", "Pairing Failed");
+                    SetStatus(
+                        string.IsNullOrWhiteSpace(_lastFailureMessage)
+                            ? Loc.T("配对失败，请确认两台电脑均已运行桌无界后重试。", "Pairing failed. Make sure DWB is running on both PCs and try again.")
+                            : _lastFailureMessage,
+                        WizardBannerKind.Error);
+                    _actionButton.Text = Loc.T("重新发起配对", "Try Again");
+                    break;
+            }
         }
 
         protected override SettingsFormPage CreateBackPage()
@@ -210,14 +261,14 @@ namespace MouseWithoutBorders
             var token = _pairingCts.Token;
             _isRunning = true;
 
-            _titleLabel.Text = "正在发起配对";
-            _codeBox.CaptionText = "正在建立安全握手...";
+            _titleLabel.Text = Loc.T("正在发起配对", "Starting Pairing");
+            _codeBox.CaptionText = Loc.T("正在建立安全握手...", "Establishing secure handshake...");
             _codeBox.CodeText = "··· ···";
             _codeBox.StatusText = string.Empty;
             SetCodeState(CodeState.Handshake);
-            SetStatus($"正在连接「{_targetHost}」...", WizardBannerKind.Info);
+            SetStatus(Loc.F("正在连接「{0}」...", "Connecting to \"{0}\"...", _targetHost), WizardBannerKind.Info);
             _actionButton.Variant = FluentButtonVariant.Secondary;
-            _actionButton.Text = "取消配对";
+            _actionButton.Text = Loc.T("取消配对", "Cancel");
 
             _ = Task.Run(async () =>
             {
@@ -244,14 +295,15 @@ namespace MouseWithoutBorders
                 return;
             }
 
-            _titleLabel.Text = "等待对方确认";
-            _targetLabel.Text = $"对方电脑：{challenge.PeerMachineName}（{challenge.PeerIp}）";
-            _codeBox.CaptionText = "配对验证码（请确认对方屏幕显示相同数字）";
+            _lastChallenge = challenge;
+            _titleLabel.Text = Loc.T("等待对方确认", "Waiting for Confirmation");
+            _targetLabel.Text = Loc.F("对方电脑：{0}（{1}）", "Peer PC: {0} ({1})", challenge.PeerMachineName, challenge.PeerIp);
+            _codeBox.CaptionText = Loc.T("配对验证码（请确认对方屏幕显示相同数字）", "Verification Code (match with peer screen)");
             _codeBox.CodeText = FormatCode(challenge.VerificationCode);
             SetCodeState(CodeState.Waiting);
             _secondsRemaining = ConfirmCountdownSeconds;
-            _codeBox.StatusText = $"等待对方点击「同意配对」（剩余 {_secondsRemaining}s）";
-            SetStatus($"请在对方电脑「{challenge.PeerMachineName}」上核对验证码并点击「同意配对」。", WizardBannerKind.Info);
+            _codeBox.StatusText = Loc.F("等待对方点击「同意配对」（剩余 {0}s）", "Waiting for peer to accept ({0}s left)", _secondsRemaining);
+            SetStatus(Loc.F("请在对方电脑「{0}」上核对验证码并点击「同意配对」。", "Verify the code on \"{0}\" and click Accept.", challenge.PeerMachineName), WizardBannerKind.Info);
             _countdownTimer.Start();
         }
 
@@ -266,11 +318,11 @@ namespace MouseWithoutBorders
             _secondsRemaining--;
             if (_secondsRemaining > 0)
             {
-                _codeBox.StatusText = $"等待对方点击「同意配对」（剩余 {_secondsRemaining}s）";
+                _codeBox.StatusText = Loc.F("等待对方点击「同意配对」（剩余 {0}s）", "Waiting for peer to accept ({0}s left)", _secondsRemaining);
             }
             else
             {
-                _codeBox.StatusText = "等待超时...";
+                _codeBox.StatusText = Loc.T("等待超时...", "Timed out...");
                 _countdownTimer.Stop();
             }
         }
@@ -286,12 +338,12 @@ namespace MouseWithoutBorders
             if (result.Outcome == PairingOutcome.Success)
             {
                 _pairedPeerName = result.PeerMachineName;
-                _titleLabel.Text = "对方已确认";
-                _codeBox.CaptionText = "安全密钥同步完成";
+                _titleLabel.Text = Loc.T("对方已确认", "Confirmed by Peer");
+                _codeBox.CaptionText = Loc.T("安全密钥同步完成", "Security Key Synced");
                 _codeBox.CodeText = "✓";
                 _codeBox.StatusText = string.Empty;
                 SetCodeState(CodeState.Success);
-                SetStatus($"对方已确认，正在与「{_pairedPeerName}」建立加密连接...", WizardBannerKind.Success);
+                SetStatus(Loc.F("对方已确认，正在与「{0}」建立加密连接...", "Confirmed. Connecting securely to \"{0}\"...", _pairedPeerName), WizardBannerKind.Success);
                 _actionButton.Enabled = false;
 
                 if (Common.MatrixForm != null && !Common.MatrixForm.IsDisposed)
@@ -333,18 +385,19 @@ namespace MouseWithoutBorders
                 return;
             }
 
-            _titleLabel.Text = "配对未完成";
-            _codeBox.CaptionText = "配对失败";
+            _lastFailureMessage = result.ErrorMessage;
+            _titleLabel.Text = Loc.T("配对未完成", "Pairing Incomplete");
+            _codeBox.CaptionText = Loc.T("配对失败", "Pairing Failed");
             _codeBox.CodeText = "✕";
             _codeBox.StatusText = string.Empty;
             SetCodeState(CodeState.Error);
             SetStatus(
                 string.IsNullOrWhiteSpace(result.ErrorMessage)
-                    ? "配对失败，请确认两台电脑均已运行桌无界后重试。"
+                    ? Loc.T("配对失败，请确认两台电脑均已运行桌无界后重试。", "Pairing failed. Make sure DWB is running on both PCs and try again.")
                     : result.ErrorMessage,
                 WizardBannerKind.Error);
             _actionButton.Variant = FluentButtonVariant.Success;
-            _actionButton.Text = "重新发起配对";
+            _actionButton.Text = Loc.T("重新发起配对", "Try Again");
         }
 
         private void ConnectPollTimerTick(object sender, EventArgs e)

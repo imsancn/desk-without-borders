@@ -22,6 +22,7 @@ using System.Windows.Forms;
 
 using Microsoft.PowerToys.Settings.UI.Library;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 using Windows.UI.Input.Preview.Injection;
 
 using static MouseWithoutBorders.Class.NativeMethods;
@@ -56,7 +57,7 @@ namespace MouseWithoutBorders.Class
 
         internal static bool IsProcessElevated(uint pid, out string processName)
         {
-            processName = "高权限应用";
+            processName = Loc.T("高权限应用", "Elevated App");
             if (pid == 0 || pid == (uint)Environment.ProcessId)
             {
                 return false;
@@ -172,7 +173,10 @@ namespace MouseWithoutBorders.Class
                 LastUipiNotifyTickByProcess[targetName] = now;
                 Logger.Log($"UIPI blocked remote input to elevated window: {targetName} (PID={pid}).");
                 Common.ShowToolTip(
-                    $"目标窗口「{targetName}」正以管理员权限运行，当前普通权限无法点击或按键。\r\n请右键系统托盘中的桌无界图标，选择「以管理员身份重启」。",
+                    Loc.F(
+                        "目标窗口「{0}」正以管理员权限运行，当前普通权限无法点击或按键。\r\n请右键系统托盘中的桌无界图标，选择「以管理员身份重启」。",
+                        "Target window \"{0}\" is running as administrator, so standard privileges cannot send clicks or keys.\r\nRight-click the DWB tray icon and choose \"Restart as Administrator\".",
+                        targetName),
                     12000,
                     ToolTipIcon.Warning,
                     showBalloonTip: true,
@@ -280,9 +284,9 @@ namespace MouseWithoutBorders.Class
             return rv;
         }
 
-        internal static void SendKey(KEYBDDATA kd)
+        internal static bool SendKey(KEYBDDATA kd)
         {
-            string log = string.Empty;
+            bool sent = false;
             NativeMethods.KEYEVENTF dwFlags = NativeMethods.KEYEVENTF.KEYDOWN;
             uint scanCode = 0;
 
@@ -317,18 +321,17 @@ namespace MouseWithoutBorders.Class
 
                 Common.DoSomethingInTheInputSimulationThread(() =>
                 {
-                    // key press simulation
-                    SendInputEx(structInput);
+                    sent = SendInputEx(structInput) != 0;
                 });
 
 #else
                 keybd_event((byte)kd.wVk, (byte)scanCode, (UInt32)dwFlags, 0);
+                sent = true;
 #endif
                 InputHook.RealData = true;
             }
 
-            log += "*"; // ((Keys)kd.wVk).ToString(CultureInfo.InvariantCulture);
-            Logger.LogDebug(log);
+            return sent;
         }
 
         // Md.X, Md.Y is from 0 to 65535
@@ -541,7 +544,7 @@ namespace MouseWithoutBorders.Class
         private static bool shiftDown;
         internal static readonly string[] Args = new string[] { "CAD" };
 
-        private static void ResetModifiersState(HotkeySettings matchingHotkey)
+        private static void ResetModifiersState(InputShortcut matchingHotkey)
         {
             ctrlDown = ctrlDown && matchingHotkey.Ctrl;
             altDown = altDown && matchingHotkey.Alt;
@@ -583,12 +586,13 @@ namespace MouseWithoutBorders.Class
             }
             else
             {
-                if (Common.HotkeyMatched(vkCode, winDown, ctrlDown, altDown, shiftDown, Setting.Values.HotKeyLockMachine))
+                InputShortcut lockShortcut = Setting.Values.Input.HotKeyLockMachine;
+                if (lockShortcut.Matches(vkCode, winDown, ctrlDown, altDown, shiftDown))
                 {
                     if (!Common.RunOnLogonDesktop
                         && !Common.RunOnScrSaverDesktop)
                     {
-                        ResetModifiersState(Setting.Values.HotKeyLockMachine);
+                        ResetModifiersState(lockShortcut);
                         eatKey = true;
                         InitAndCleanup.ReleaseAllKeys();
                         _ = NativeMethods.LockWorkStation();

@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 using MouseWithoutBorders.Class;
+using MouseWithoutBorders.Localization;
 
 [module: SuppressMessage("Microsoft.Globalization", "CA1300:SpecifyMessageBoxOptions", Scope = "member", Target = "MouseWithoutBorders.Common.#StartMouseWithoutBordersService()", Justification = "Dotnet port with style preservation")]
 
@@ -73,8 +74,10 @@ internal static class Service
                 {
                     shownErrMessage = true;
                     _ = MessageBox.Show(
-                        "桌无界服务尚未安装，请先运行安装脚本 install-service.ps1！",
-                        "桌无界",
+                        Loc.T(
+                            "桌无界服务尚未安装，请先运行安装脚本 install-service.ps1！",
+                            "The Desk without Borders service is not installed. Please run install-service.ps1 first!"),
+                        Loc.AppName,
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error);
                 }
@@ -111,7 +114,7 @@ internal static class Service
                 {
                     shownErrMessage = true;
                     _ = MessageBox.Show(
-                        "无法启动服务 " + service.ServiceName + "：" + e.Message,
+                        Loc.F("无法启动服务 {0}：{1}", "Unable to start service {0}: {1}", service.ServiceName, e.Message),
                         Common.BinaryName,
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error);

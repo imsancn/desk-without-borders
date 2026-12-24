@@ -13,6 +13,7 @@ using System.Windows.Forms;
 
 using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
@@ -22,6 +23,7 @@ namespace MouseWithoutBorders
         private const int TimeoutSeconds = 60;
         private const string PortBadgeText = "15101";
 
+        private readonly PairingChallengeInfo _challenge;
         private readonly TaskCompletionSource<PairingUserDecision> _tcs;
         private readonly System.Windows.Forms.Timer _countdownTimer;
         private readonly FluentButton _acceptButton;
@@ -42,11 +44,12 @@ namespace MouseWithoutBorders
             TaskCompletionSource<PairingUserDecision> tcs,
             CancellationToken remoteCancelToken)
         {
+            _challenge = challenge;
             _tcs = tcs;
 
             SuspendLayout();
 
-            Text = "桌无界 - 配对确认";
+            Text = Loc.T("桌无界 - 配对确认", "DWB - Pairing Confirmation");
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96F, 96F);
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -77,15 +80,15 @@ namespace MouseWithoutBorders
             {
                 Dock = DockStyle.Top,
                 Height = 64,
-                TitleText = "收到电脑配对请求",
-                SubtitleText = "桌无界 - 配对确认",
+                TitleText = Loc.T("收到电脑配对请求", "Incoming Pairing Request"),
+                SubtitleText = Loc.T("桌无界 - 配对确认", "DWB - Pairing Confirmation"),
                 BadgeText = PortBadgeText,
             };
 
             // Peer info
             _peerNameLabel = new Label
             {
-                Text = $"对方电脑：{challenge.PeerMachineName}",
+                Text = Loc.F("对方电脑：{0}", "Peer PC: {0}", challenge.PeerMachineName),
                 Font = Own(ThemePalette.CreateUiFont(10.5F, FontStyle.Bold)),
                 ForeColor = palette.Text,
                 BackColor = Color.Transparent,
@@ -98,7 +101,7 @@ namespace MouseWithoutBorders
 
             _peerIpLabel = new Label
             {
-                Text = $"对方 IP 地址：{(challenge.PeerIp != null ? challenge.PeerIp.ToString() : "未知")}",
+                Text = Loc.F("对方 IP 地址：{0}", "Peer IP: {0}", challenge.PeerIp != null ? challenge.PeerIp.ToString() : Loc.T("未知", "Unknown")),
                 Font = Own(ThemePalette.CreateMonoFont(9.5F)),
                 ForeColor = palette.MutedText,
                 BackColor = Color.Transparent,
@@ -112,7 +115,7 @@ namespace MouseWithoutBorders
             // Verification code card
             _codeBox = new FluentVerificationCodeBox
             {
-                CaptionText = "配对验证码（请与对方屏幕显示的数字核对一致）",
+                CaptionText = Loc.T("配对验证码（请与对方屏幕显示的数字核对一致）", "Verification Code (match with the other screen)"),
                 CodeText = challenge.VerificationCode,
                 BadgeText = "ECDH P-256 + HKDF-SHA256",
                 StatusText = string.Empty,
@@ -124,8 +127,8 @@ namespace MouseWithoutBorders
             _noteLabel = new Label
             {
                 Text = challenge.WillAdoptPeerKey
-                    ? "同意后将自动同步对方的加密密钥并建立连接。"
-                    : "同意后将自动把本机加密密钥安全同步给对方并建立连接。",
+                    ? Loc.T("同意后将自动同步对方的加密密钥并建立连接。", "Accepting will sync the peer's security key and connect automatically.")
+                    : Loc.T("同意后将自动把本机加密密钥安全同步给对方并建立连接。", "Accepting will securely share this PC's key and connect automatically."),
                 Font = Own(ThemePalette.CreateUiFont(9F)),
                 ForeColor = palette.MutedText,
                 BackColor = Color.Transparent,
@@ -139,7 +142,7 @@ namespace MouseWithoutBorders
             _acceptButton = new FluentButton
             {
                 Variant = FluentButtonVariant.Success,
-                Text = $"同意配对 ({_secondsRemaining}s)",
+                Text = Loc.F("同意配对 ({0}s)", "Accept ({0}s)", _secondsRemaining),
                 Font = Own(ThemePalette.CreateUiFont(10F, FontStyle.Bold)),
                 Location = new Point(24, 296),
                 Size = new Size(190, 40),
@@ -150,7 +153,7 @@ namespace MouseWithoutBorders
             _rejectButton = new FluentButton
             {
                 Variant = FluentButtonVariant.Secondary,
-                Text = "拒绝",
+                Text = Loc.T("拒绝", "Decline"),
                 Font = Own(ThemePalette.CreateUiFont(10F)),
                 Location = new Point(226, 296),
                 Size = new Size(190, 40),
@@ -171,6 +174,7 @@ namespace MouseWithoutBorders
 
             ThemeManager.ApplyThemeRecursive(this);
             ThemeManager.ThemeChanged += ThemeManager_ThemeChanged;
+            LanguageManager.LanguageChanged += LanguageManager_LanguageChanged;
 
             ResumeLayout(false);
 
@@ -184,7 +188,7 @@ namespace MouseWithoutBorders
                 }
                 else
                 {
-                    _acceptButton.Text = $"同意配对 ({_secondsRemaining}s)";
+                    _acceptButton.Text = Loc.F("同意配对 ({0}s)", "Accept ({0}s)", _secondsRemaining);
                 }
             };
 
@@ -232,6 +236,7 @@ namespace MouseWithoutBorders
             if (disposing)
             {
                 ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
+                LanguageManager.LanguageChanged -= LanguageManager_LanguageChanged;
                 _cancelRegistration.Dispose();
                 _countdownTimer?.Dispose();
             }
@@ -250,6 +255,51 @@ namespace MouseWithoutBorders
 
                 _ownedFonts.Clear();
             }
+        }
+
+        private void LanguageManager_LanguageChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new MethodInvoker(ApplyLanguage));
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
+                return;
+            }
+
+            ApplyLanguage();
+        }
+
+        private void ApplyLanguage()
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            Text = Loc.T("桌无界 - 配对确认", "DWB - Pairing Confirmation");
+            _banner.TitleText = Loc.T("收到电脑配对请求", "Incoming Pairing Request");
+            _banner.SubtitleText = Loc.T("桌无界 - 配对确认", "DWB - Pairing Confirmation");
+            _banner.Invalidate();
+            _peerNameLabel.Text = Loc.F("对方电脑：{0}", "Peer PC: {0}", _challenge.PeerMachineName);
+            _peerIpLabel.Text = Loc.F("对方 IP 地址：{0}", "Peer IP: {0}", _challenge.PeerIp != null ? _challenge.PeerIp.ToString() : Loc.T("未知", "Unknown"));
+            _codeBox.CaptionText = Loc.T("配对验证码（请与对方屏幕显示的数字核对一致）", "Verification Code (match with the other screen)");
+            _noteLabel.Text = _challenge.WillAdoptPeerKey
+                ? Loc.T("同意后将自动同步对方的加密密钥并建立连接。", "Accepting will sync the peer's security key and connect automatically.")
+                : Loc.T("同意后将自动把本机加密密钥安全同步给对方并建立连接。", "Accepting will securely share this PC's key and connect automatically.");
+            _acceptButton.Text = Loc.F("同意配对 ({0}s)", "Accept ({0}s)", _secondsRemaining);
+            _rejectButton.Text = Loc.T("拒绝", "Decline");
+            Invalidate(true);
         }
 
         private Font Own(Font font)

@@ -3,4 +3,5 @@
   <Project Path="src/MouseWithoutBorders/MouseWithoutBorders.csproj" />
   <Project Path="src/MouseWithoutBordersHelper/MouseWithoutBordersHelper.csproj" />
   <Project Path="src/MouseWithoutBordersService/MouseWithoutBordersService.csproj" />
+  <Project Path="tests/MouseWithoutBorders.UnitTests/MouseWithoutBorders.UnitTests.csproj" />
 </Solution>

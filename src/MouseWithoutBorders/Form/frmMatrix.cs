@@ -11,6 +11,7 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
@@ -19,6 +20,7 @@ using Microsoft.PowerToys.Telemetry;
 using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 using MouseWithoutBorders.Theme;
 
 using Clipboard = MouseWithoutBorders.Core.Clipboard;
@@ -30,27 +32,29 @@ namespace MouseWithoutBorders
 {
     internal partial class FrmMatrix : System.Windows.Forms.Form, IDisposable
     {
-        private const string DisabledText = "禁用";
         private const string RepoUrl = "https://github.com/imsancn/desk-without-borders";
         private const int SidebarWidth = 210;
 
-        private static readonly string[] HotkeyLetterItems =
+        private static string DisabledText => Loc.T("禁用", "Disabled");
+
+        private static string[] GetHotkeyLetterItems() => new[]
         {
             "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
             "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
             DisabledText,
         };
 
-        private static readonly string[] EasyMouseItems =
+        private static string[] GetEasyMouseItems() => new[]
         {
-            "启用（直接跨屏）",
-            "按住 Ctrl 跨屏",
-            "按住 Shift 跨屏",
-            "禁用自动跨屏",
+            Loc.T("启用（直接跨屏）", "Enabled (direct)"),
+            Loc.T("按住 Ctrl 跨屏", "Hold Ctrl"),
+            Loc.T("按住 Shift 跨屏", "Hold Shift"),
+            Loc.T("禁用自动跨屏", "Disabled"),
         };
 
         private readonly Machine[] machines = new Machine[MachineStuff.MAX_MACHINE];
         private readonly List<Action<ThemePalette>> _themeBindings = new List<Action<ThemePalette>>();
+        private readonly List<Action> _languageBindings = new List<Action>();
         private readonly List<FluentNavButton> _navButtons = new List<FluentNavButton>();
         private readonly List<Control> _pages = new List<Control>();
 
@@ -67,6 +71,8 @@ namespace MouseWithoutBorders
         private int _helperTimerCounter;
         private int _lastConnectedCount = -1;
         private bool _lastInvalidKeyState;
+        private List<IPAddress> _cachedLocalIps = new List<IPAddress>();
+        private long _lastLocalIpRefreshTick;
 
         // Drag-and-drop state
         private Machine dragDropMachine;
@@ -88,11 +94,23 @@ namespace MouseWithoutBorders
         private Panel _sidebarStatusDot;
         private Label _sidebarStatusLabel;
         private Panel _contentHost;
+        private FluentToast _toast;
+        private const int PageIndexDevices = 0;
+        private const int PageIndexControls = 1;
+        private const int PageIndexHotkeys = 2;
+        private const int PageIndexNetwork = 3;
+        private const int PageIndexLogs = 4;
+        private const int PageIndexDebug = 5;
+        private const int PageIndexAbout = 6;
+
         private Panel _pageDevices;
         private Panel _pageControls;
         private Panel _pageHotkeys;
         private Panel _pageNetwork;
+        private Panel _pageLogs;
         private Panel _pageAbout;
+        private Panel _pageDebug;
+        private int _currentPageIndex;
 
         // Page 1: Devices & Connection
         private Label _devicesConnPill;
@@ -136,7 +154,9 @@ namespace MouseWithoutBorders
         private FluentToggleSwitch _toggleTransferFile;
         private FluentToggleSwitch _toggleClipNetStatus;
         private FluentToggleSwitch _toggleRunAsAdmin;
+        private FluentToggleSwitch _toggleDebugMode;
         private FluentSegmentedControl _segThemeMode;
+        private FluentSegmentedControl _segLanguage;
         private Label _lblShareClipboardTitle;
         private Label _lblTransferFileTitle;
         private Label _lblBlockScreenSaverTitle;
@@ -164,10 +184,48 @@ namespace MouseWithoutBorders
         private FluentCard _cardName2IpPolicy;
         private FluentTextBox _textBoxName2IpPolicy;
 
-        // Page 5: About
+        // Page 5: Logs
+        private Panel _logsHeaderPanel;
+        private FluentButton _buttonLogOpenFolder;
+        private FluentButton _buttonLogCopy;
+        private FluentButton _buttonLogRefresh;
+        private FluentCard _cardLogToolbar;
+        private Label _lblLogSource;
+        private FluentComboBox _comboLogSource;
+        private FluentSegmentedControl _segLogLevel;
+        private FluentTextBox _textLogSearch;
+        private Label _lblLogAutoRefresh;
+        private FluentToggleSwitch _toggleLogAutoRefresh;
+        private FluentCard _cardLogViewer;
+        private RichTextBox _rtbLogs;
+        private Label _lblLogStatus;
+        private System.Windows.Forms.Timer _logSearchTimer;
+        private IReadOnlyList<LogEntry> _loadedLogs = Array.Empty<LogEntry>();
+        private IReadOnlyList<LogEntry> _filteredLogs = Array.Empty<LogEntry>();
+        private LogLoadResult _lastLogLoad;
+        private string _lastLogSignature;
+        private bool _updatingLogSources;
+
+        // Page 6: About
         private Panel _aboutStack;
         private FluentCard _cardAboutHero;
         private FluentCard _cardAboutInfo;
+
+        // Page 7: Performance Debug (visible only when DebugMode is enabled)
+        private Panel _debugStack;
+        private Panel _debugHeaderPanel;
+        private FluentButton _buttonDebugOverlay;
+        private FluentButton _buttonDebugCopy;
+        private FluentButton _buttonDebugReset;
+        private FluentCard[] _debugKpiCards;
+        private Label[] _debugKpiTitles;
+        private Label[] _debugKpiValues;
+        private Label[] _debugKpiSubs;
+        private FluentCard _cardDebugChart;
+        private FluentPerfChart _debugChart;
+        private FluentCard _cardDebugPeers;
+        private Panel _debugPeersBody;
+        private Label _lblDebugSysStrip;
 
         internal FrmMatrix()
         {
@@ -180,24 +238,21 @@ namespace MouseWithoutBorders
             CreateMachines();
 
             ThemeManager.ThemeChanged += OnThemeChanged;
+            LanguageManager.LanguageChanged += OnLanguageChanged;
             ApplyTheme(ThemeManager.Current);
+            ApplyLanguage();
             SelectPage(0);
         }
 
         internal void ShowTip(ToolTipIcon icon, string text, int duration)
         {
-            if (IsDisposed || string.IsNullOrEmpty(text))
+            if (IsDisposed || string.IsNullOrWhiteSpace(text))
             {
                 return;
             }
 
-            string display = text + "\r\n ";
-            int lineCount = display.Split(Separator, StringSplitOptions.None).Length;
-            int y = Math.Max(12, Height - (lineCount * 18) - 80);
-
-            toolTipManual.Hide(this);
-            toolTipManual.ToolTipIcon = icon;
-            toolTipManual.Show(display, this, 24, y, duration);
+            _toast ??= new FluentToast(this, _contentHost);
+            _toast.ShowMessage(icon, text.Trim(), duration);
         }
 
         internal void UpdateKeyTextBox()
@@ -226,8 +281,28 @@ namespace MouseWithoutBorders
             UpdateKeyTextBox();
             LoadSettingsToUI();
             SyncThemeModeControl();
+            SyncLanguageControl();
             UpdateElevationStatusUi();
             UpdateConnectionSummaryUi();
+
+            if (_helperTimerCounter % 2 == 0)
+            {
+                bool debugEnabled = Setting.Values.DebugMode;
+                if (_navButtons.Count > PageIndexDebug && _navButtons[PageIndexDebug].Visible != debugEnabled)
+                {
+                    UpdateDebugModeUi(debugEnabled);
+                }
+
+                if (!debugEnabled && FrmDebugOverlay.IsOverlayVisible)
+                {
+                    FrmDebugOverlay.CloseOverlay();
+                }
+
+                if (debugEnabled && _pageDebug != null && _pageDebug.Visible)
+                {
+                    RefreshDebugPage();
+                }
+            }
         }
 
         internal static readonly string[] Separator = new string[] { "\r\n" };
@@ -239,9 +314,237 @@ namespace MouseWithoutBorders
         private void UpdateWindowTitle()
         {
             string privilegeSuffix = Program.IsRunningAsSystem()
-                ? " [系统服务]"
-                : Program.IsRunningAsAdministrator() ? " [管理员]" : string.Empty;
-            Text = "桌无界 (Desk without Borders) v" + Application.ProductVersion + privilegeSuffix;
+                ? Loc.T(" [系统服务]", " [Service]")
+                : Program.IsRunningAsAdministrator() ? Loc.T(" [管理员]", " [Admin]") : string.Empty;
+            Text = Loc.AppFullTitle + " v" + Application.ProductVersion + privilegeSuffix;
+        }
+
+        private void OnLanguageChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (!IsDisposed)
+                        {
+                            ApplyLanguage();
+                        }
+                    }));
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
+                return;
+            }
+
+            ApplyLanguage();
+        }
+
+        private void ApplyLanguage()
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            SuspendLayout();
+            try
+            {
+                UpdateWindowTitle();
+
+                foreach (Action binding in _languageBindings)
+                {
+                    binding();
+                }
+
+                SetKeyVisible(_keyVisible);
+                UpdateElevationStatusUi();
+
+                _lastConnectedCount = -1;
+                UpdateConnectionSummaryUi();
+
+                foreach (Machine m in machines)
+                {
+                    m?.ApplyLanguage();
+                }
+
+                RefreshLocalizedCombos();
+                SyncThemeModeControl();
+                SyncLanguageControl();
+
+                if (_pageLogs != null && _comboLogSource != null)
+                {
+                    _comboLogSource.Invalidate();
+                    if (_lastLogLoad != null)
+                    {
+                        ApplyLogFilters(scrollToEnd: false);
+                    }
+                }
+
+                if (_pageDebug != null && _debugKpiValues != null)
+                {
+                    RefreshDebugPage();
+                }
+
+                LayoutDevicesPage();
+                LayoutControlsPage();
+                LayoutHotkeysPage();
+                LayoutNetworkPage();
+                LayoutLogsPage();
+                LayoutAboutPage();
+                LayoutDebugPage();
+            }
+            finally
+            {
+                ResumeLayout(true);
+            }
+
+            Invalidate(true);
+        }
+
+        private void RegisterLanguageBinding(Action apply)
+        {
+            _languageBindings.Add(apply);
+        }
+
+        private void BindText(Control ctrl, string zh, string en)
+        {
+            if (ctrl == null)
+            {
+                return;
+            }
+
+            ctrl.Text = Loc.T(zh, en);
+            RegisterLanguageBinding(() => ctrl.Text = Loc.T(zh, en));
+        }
+
+        private void BindPlaceholder(FluentTextBox tb, string zh, string en)
+        {
+            if (tb == null)
+            {
+                return;
+            }
+
+            tb.PlaceholderText = Loc.T(zh, en);
+            RegisterLanguageBinding(() => tb.PlaceholderText = Loc.T(zh, en));
+        }
+
+        private void BindSegmented(FluentSegmentedControl seg, Func<string[]> itemsFactory, Func<string> optionLabelFactory = null)
+        {
+            if (seg == null)
+            {
+                return;
+            }
+
+            void Apply()
+            {
+                int prevIdx = seg.SelectedIndex;
+                bool prevLoading = loadingUi;
+                loadingUi = true;
+                try
+                {
+                    seg.Items = itemsFactory();
+                    if (optionLabelFactory != null)
+                    {
+                        seg.OptionLabel = optionLabelFactory();
+                    }
+
+                    if (prevIdx >= 0 && prevIdx < seg.Items.Length)
+                    {
+                        seg.SelectedIndex = prevIdx;
+                    }
+                }
+                finally
+                {
+                    loadingUi = prevLoading;
+                }
+            }
+
+            Apply();
+            RegisterLanguageBinding(Apply);
+        }
+
+        private void RefreshLocalizedCombos()
+        {
+            bool prev = loadingUi;
+            loadingUi = true;
+            try
+            {
+                if (_comboEasyMouseOption != null)
+                {
+                    int idx = _comboEasyMouseOption.SelectedIndex;
+                    _comboEasyMouseOption.BeginUpdate();
+                    _comboEasyMouseOption.Items.Clear();
+                    _comboEasyMouseOption.Items.AddRange(GetEasyMouseItems());
+                    if (idx >= 0 && idx < _comboEasyMouseOption.Items.Count)
+                    {
+                        _comboEasyMouseOption.SelectedIndex = idx;
+                    }
+
+                    _comboEasyMouseOption.EndUpdate();
+                    _comboEasyMouseOption.Invalidate();
+                }
+
+                FluentComboBox[] hotkeyCombos = { _comboLockMachine, _comboReconnect, _comboToggleEasyMouse, _comboSwitch2AllPC };
+                foreach (FluentComboBox combo in hotkeyCombos)
+                {
+                    if (combo != null && combo.Items.Count == 27)
+                    {
+                        int idx = combo.SelectedIndex;
+                        combo.Items[26] = DisabledText;
+                        if (idx >= 0 && idx < combo.Items.Count)
+                        {
+                            combo.SelectedIndex = idx;
+                        }
+
+                        combo.Invalidate();
+                    }
+                }
+            }
+            finally
+            {
+                loadingUi = prev;
+            }
+        }
+
+        private void SyncLanguageControl()
+        {
+            if (_segLanguage == null)
+            {
+                return;
+            }
+
+            int idx = LanguageManager.CurrentMode switch
+            {
+                AppLanguage.ZhCn => 1,
+                AppLanguage.EnUs => 2,
+                _ => 0,
+            };
+
+            if (_segLanguage.SelectedIndex != idx)
+            {
+                bool prev = loadingUi;
+                loadingUi = true;
+                try
+                {
+                    _segLanguage.SelectedIndex = idx;
+                }
+                finally
+                {
+                    loadingUi = prev;
+                }
+            }
         }
 
         private void OnThemeChanged(object sender, EventArgs e)
@@ -304,6 +607,18 @@ namespace MouseWithoutBorders
 
                 ApplyPrivilegeBannerTheme(p);
                 ApplyConnectionSummaryTheme(p);
+                _toast?.ApplyTheme(p);
+                if (_pageDebug != null && _debugKpiValues != null)
+                {
+                    RefreshDebugPage();
+                }
+
+                if (_rtbLogs != null)
+                {
+                    _rtbLogs.BackColor = p.CardBg;
+                    _rtbLogs.ForeColor = p.Text;
+                    RenderFilteredLogsRtf(p, scrollToEnd: false);
+                }
 
                 ApplyDarkScrollBars(p.IsDark);
 
@@ -313,6 +628,7 @@ namespace MouseWithoutBorders
                 }
 
                 SyncThemeModeControl();
+                SyncLanguageControl();
             }
             finally
             {
@@ -386,9 +702,11 @@ namespace MouseWithoutBorders
                 _pageControls = BuildControlsPage();
                 _pageHotkeys = BuildHotkeysPage();
                 _pageNetwork = BuildNetworkPage();
+                _pageLogs = BuildLogsPage();
                 _pageAbout = BuildAboutPage();
+                _pageDebug = BuildDebugPage();
 
-                _pages.AddRange(new Control[] { _pageDevices, _pageControls, _pageHotkeys, _pageNetwork, _pageAbout });
+                _pages.AddRange(new Control[] { _pageDevices, _pageControls, _pageHotkeys, _pageNetwork, _pageLogs, _pageDebug, _pageAbout });
                 foreach (Control page in _pages)
                 {
                     page.Dock = DockStyle.Fill;
@@ -396,6 +714,8 @@ namespace MouseWithoutBorders
                     page.BackColor = ThemeManager.Current.WindowBg;
                     _contentHost.Controls.Add(page);
                 }
+
+                UpdateDebugModeUi(Setting.Values.DebugMode);
 
                 // Order matters: Fill must be added first so Left docks cleanly beside it.
                 Controls.Add(_contentHost);
@@ -430,13 +750,14 @@ namespace MouseWithoutBorders
 
             var lblBrand = new Label
             {
-                Text = "桌无界",
+                Text = Loc.AppShortName,
                 Font = ThemePalette.CreateUiFont(12.5f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(S(56), S(14)),
                 BackColor = Color.Transparent,
             };
             RegisterThemeBinding(p => lblBrand.ForeColor = p.Text);
+            RegisterLanguageBinding(() => lblBrand.Text = Loc.AppShortName);
 
             var lblVer = new Label
             {
@@ -454,10 +775,20 @@ namespace MouseWithoutBorders
 
             if (Program.HasElevatedInputPrivilege())
             {
-                string privText = Program.IsRunningAsSystem() ? "系统服务" : "管理员";
-                Label privPill = CreatePillLabel(privText, ThemePalette.CreateUiFont(7.25f, FontStyle.Bold));
-                privPill.Location = new Point(Math.Max(S(124), lblBrand.Left + lblBrand.PreferredWidth + S(6)), S(18));
-                privPill.Size = new Size(S(privText.Length >= 4 ? 56 : 46), S(18));
+                Label privPill = CreatePillLabel(string.Empty, ThemePalette.CreateUiFont(7.25f, FontStyle.Bold));
+                void UpdatePrivPill()
+                {
+                    string privText = Program.IsRunningAsSystem()
+                        ? Loc.T("系统服务", "Service")
+                        : Loc.T("管理员", "Admin");
+                    privPill.Text = privText;
+                    Size measured = TextRenderer.MeasureText(privText, privPill.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                    privPill.Location = new Point(Math.Max(S(112), lblBrand.Left + lblBrand.PreferredWidth + S(6)), S(18));
+                    privPill.Size = new Size(Math.Max(S(46), measured.Width + S(12)), S(18));
+                }
+
+                UpdatePrivPill();
+                RegisterLanguageBinding(UpdatePrivPill);
                 RegisterThemeBinding(p =>
                 {
                     privPill.BackColor = p.SuccessBg;
@@ -477,30 +808,36 @@ namespace MouseWithoutBorders
 
             var navSpecs = new[]
             {
-                ("▣", "设备与连接"),
-                ("⚙", "操控与剪贴板"),
-                ("⌨", "快捷键"),
-                ("⇄", "网络与 IP"),
-                ("ⓘ", "关于"),
+                ("▣", "设备与连接", "Devices"),
+                ("⚙", "操控与剪贴板", "Controls & Clipboard"),
+                ("⌨", "快捷键", "Hotkeys"),
+                ("⇄", "网络与 IP", "Network & IP"),
+                ("≡", "运行日志", "Logs"),
+                ("◈", "性能调试", "Performance"),
+                ("ⓘ", "关于", "About"),
             };
 
-            int y = S(4);
             for (int i = 0; i < navSpecs.Length; i++)
             {
                 int pageIndex = i;
+                string zhLabel = navSpecs[i].Item2;
+                string enLabel = navSpecs[i].Item3;
                 var btn = new FluentNavButton
                 {
                     GlyphText = navSpecs[i].Item1,
-                    LabelText = navSpecs[i].Item2,
-                    Location = new Point(S(12), y),
+                    LabelText = Loc.T(zhLabel, enLabel),
+                    Location = new Point(S(12), S(4)),
                     Size = new Size(Math.Max(S(100), navHost.ClientSize.Width - S(24)), S(38)),
                     Selected = i == 0,
+                    Visible = i != PageIndexDebug || Setting.Values.DebugMode,
                 };
+                RegisterLanguageBinding(() => btn.LabelText = Loc.T(zhLabel, enLabel));
                 btn.Click += (_, _) => SelectPage(pageIndex);
                 _navButtons.Add(btn);
                 navHost.Controls.Add(btn);
-                y += S(43);
             }
+
+            LayoutNavButtons();
 
             navHost.Resize += (_, _) =>
             {
@@ -560,6 +897,11 @@ namespace MouseWithoutBorders
             _sidebarPanel.Controls.Add(brandPanel);
         }
 
+        internal void SelectLogsPage()
+        {
+            SelectPage(PageIndexLogs);
+        }
+
         private void SelectPage(int index)
         {
             if (index < 0 || index >= _pages.Count)
@@ -567,31 +909,42 @@ namespace MouseWithoutBorders
                 return;
             }
 
+            _currentPageIndex = index;
             for (int i = 0; i < _pages.Count; i++)
             {
                 _pages[i].Visible = i == index;
                 _navButtons[i].Selected = i == index;
             }
 
-            if (index == 0)
+            if (index == PageIndexDevices)
             {
                 LayoutDevicesPage();
             }
-            else if (index == 1)
+            else if (index == PageIndexControls)
             {
                 LayoutControlsPage();
             }
-            else if (index == 2)
+            else if (index == PageIndexHotkeys)
             {
                 LayoutHotkeysPage();
             }
-            else if (index == 3)
+            else if (index == PageIndexNetwork)
             {
                 LayoutNetworkPage();
             }
-            else if (index == 4)
+            else if (index == PageIndexLogs)
+            {
+                LayoutLogsPage();
+                RefreshLogSourcesAndEntries(forceReload: true);
+            }
+            else if (index == PageIndexAbout)
             {
                 LayoutAboutPage();
+            }
+            else if (index == PageIndexDebug)
+            {
+                LayoutDebugPage();
+                RefreshDebugPage();
             }
         }
 
@@ -611,26 +964,26 @@ namespace MouseWithoutBorders
 
             var lblTitle = new Label
             {
-                Text = "设备与连接",
                 Font = ThemePalette.CreateUiFont(16f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(0, 0),
                 BackColor = Color.Transparent,
             };
+            BindText(lblTitle, "设备与连接", "Devices");
             RegisterThemeBinding(p => lblTitle.ForeColor = p.Text);
 
             var lblSubtitle = new Label
             {
-                Text = "管理互联电脑的物理摆放顺序、连接状态与安全配对",
                 Font = ThemePalette.CreateUiFont(8.75f),
                 AutoSize = true,
                 Location = new Point(S(1), S(32)),
                 BackColor = Color.Transparent,
             };
+            BindText(lblSubtitle, "管理互联电脑的物理摆放顺序、连接状态与安全配对", "Manage screen layout order, connection status, and secure pairing");
             RegisterThemeBinding(p => lblSubtitle.ForeColor = p.MutedText);
 
-            _devicesConnPill = CreatePillLabel("等待连接 · TCP 15100/15101", ThemePalette.CreateUiFont(8f, FontStyle.Bold));
-            _devicesConnPill.Size = new Size(S(186), S(26));
+            _devicesConnPill = CreatePillLabel(Loc.T("等待连接 · TCP 15100/15101", "Waiting · TCP 15100/15101"), ThemePalette.CreateUiFont(8f, FontStyle.Bold));
+            _devicesConnPill.Size = new Size(S(220), S(26));
             _devicesConnPill.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
             headerPanel.Controls.Add(lblTitle);
@@ -680,11 +1033,11 @@ namespace MouseWithoutBorders
 
             _buttonRestartAsAdmin = new FluentButton
             {
-                Text = "以管理员身份重启",
                 Variant = FluentButtonVariant.Primary,
-                Size = new Size(S(142), S(32)),
+                Size = new Size(S(154), S(32)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
             };
+            BindText(_buttonRestartAsAdmin, "以管理员身份重启", "Restart as Admin");
             _buttonRestartAsAdmin.Click += (_, _) => Program.RestartAsAdministrator();
 
             _privilegeBannerCard.Controls.Add(_privilegeIconPanel);
@@ -716,32 +1069,34 @@ namespace MouseWithoutBorders
 
             var lblMatrixTitle = new Label
             {
-                Text = "设备布局矩阵",
                 Font = ThemePalette.CreateUiFont(10.25f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(0, S(2)),
                 BackColor = Color.Transparent,
             };
+            BindText(lblMatrixTitle, "设备布局矩阵", "Device Matrix");
             RegisterThemeBinding(p => lblMatrixTitle.ForeColor = p.Text);
 
             var lblMatrixHint = new Label
             {
-                Text = "拖动卡片匹配屏幕物理摆放位置；点击空槽位可通过 IP 快速配对",
                 Font = ThemePalette.CreateUiFont(8f),
                 AutoSize = true,
                 Location = new Point(0, S(22)),
                 BackColor = Color.Transparent,
             };
+            BindText(lblMatrixHint, "拖动卡片匹配屏幕物理摆放位置；点击空槽位可通过 IP 快速配对", "Drag cards to match physical layout; click an empty slot to pair by IP");
             RegisterThemeBinding(p => lblMatrixHint.ForeColor = p.MutedText);
 
             _segMatrixLayout = new FluentSegmentedControl
             {
-                Items = new[] { "单行 1×4", "两行 2×2" },
-                OptionLabel = "设备布局方式",
                 Size = new Size(S(172), S(30)),
                 UseCardActiveStyle = true,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
             };
+            BindSegmented(
+                _segMatrixLayout,
+                () => new[] { Loc.T("单行 1×4", "1×4 Row"), Loc.T("两行 2×2", "2×2 Grid") },
+                () => Loc.T("设备布局方式", "Device matrix layout"));
             _segMatrixLayout.SelectedIndexChanged += (_, _) =>
             {
                 if (loadingUi)
@@ -807,19 +1162,25 @@ namespace MouseWithoutBorders
 
             _keyTitleLabel = new Label
             {
-                Text = "共享安全密钥（手动兼容）",
                 Font = ThemePalette.CreateUiFont(9.5f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(S(34), S(12)),
                 Cursor = Cursors.Hand,
                 BackColor = Color.Transparent,
             };
+            BindText(_keyTitleLabel, "共享安全密钥（手动兼容）", "Shared Security Key (Manual)");
             _keyTitleLabel.Click += (_, _) => ToggleKeyCardExpanded();
             RegisterThemeBinding(p => _keyTitleLabel.ForeColor = p.Text);
 
             _keyAlgoBadge = CreatePillLabel("AES-256-GCM", ThemePalette.CreateUiFont(7.25f, FontStyle.Bold));
             _keyAlgoBadge.Size = new Size(S(86), S(20));
-            _keyAlgoBadge.Location = new Point(S(212), S(12));
+            void PositionKeyAlgoBadge()
+            {
+                _keyAlgoBadge.Location = new Point(_keyTitleLabel.Left + _keyTitleLabel.PreferredWidth + S(8), S(12));
+            }
+
+            PositionKeyAlgoBadge();
+            RegisterLanguageBinding(PositionKeyAlgoBadge);
             _keyAlgoBadge.Cursor = Cursors.Hand;
             _keyAlgoBadge.Click += (_, _) => ToggleKeyCardExpanded();
             RegisterThemeBinding(p =>
@@ -830,13 +1191,20 @@ namespace MouseWithoutBorders
 
             _keyHintLabel = new Label
             {
-                Text = "IP 配对时自动同步",
                 Font = ThemePalette.CreateUiFont(8f),
                 AutoSize = true,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Cursor = Cursors.Hand,
                 BackColor = Color.Transparent,
             };
+            BindText(_keyHintLabel, "IP 配对时自动同步", "Auto-synced on IP pairing");
+            RegisterLanguageBinding(() =>
+            {
+                if (_keyHeaderPanel != null)
+                {
+                    _keyHintLabel.Location = new Point(_keyHeaderPanel.ClientSize.Width - _keyHintLabel.Width - S(16), S(14));
+                }
+            });
             _keyHintLabel.Click += (_, _) => ToggleKeyCardExpanded();
             RegisterThemeBinding(p => _keyHintLabel.ForeColor = p.MutedText);
 
@@ -869,48 +1237,48 @@ namespace MouseWithoutBorders
                 Font = ThemePalette.CreateMonoFont(10.5f, FontStyle.Bold),
                 Size = new Size(S(280), S(34)),
                 Location = new Point(S(16), S(12)),
-                PlaceholderText = "至少 16 位安全密钥",
             };
+            BindPlaceholder(_textBoxEnc, "至少 16 位安全密钥", "At least 16 characters");
 
             _buttonToggleKey = new FluentButton
             {
-                Text = "显示",
                 Variant = FluentButtonVariant.Secondary,
                 Size = new Size(S(64), S(34)),
             };
+            BindText(_buttonToggleKey, "显示", "Show");
             _buttonToggleKey.Click += (_, _) => SetKeyVisible(!_keyVisible);
 
             _buttonCopyKey = new FluentButton
             {
-                Text = "复制密钥",
                 Variant = FluentButtonVariant.Secondary,
-                Size = new Size(S(82), S(34)),
+                Size = new Size(S(86), S(34)),
             };
+            BindText(_buttonCopyKey, "复制密钥", "Copy Key");
             _buttonCopyKey.Click += (_, _) =>
             {
                 if (!string.IsNullOrEmpty(_textBoxEnc.Text))
                 {
                     Clipboard.SetText(_textBoxEnc.Text);
-                    Common.ShowToolTip("安全密钥已复制到剪贴板。", 4000, ToolTipIcon.Info, false);
+                    Common.ShowToolTip(Loc.T("安全密钥已复制到剪贴板。", "Security key copied to clipboard."), 4000, ToolTipIcon.Info, false);
                 }
             };
 
             _buttonNewKey = new FluentButton
             {
-                Text = "生成新密钥",
                 Variant = FluentButtonVariant.Secondary,
-                Size = new Size(S(96), S(34)),
+                Size = new Size(S(102), S(34)),
             };
+            BindText(_buttonNewKey, "生成新密钥", "New Key");
             _buttonNewKey.Click += ButtonNewKey_Click;
 
             var lblKeyNote = new Label
             {
-                Text = "区分大小写，至少 16 位；若使用「通过 IP 配对」，双方会自动完成安全密钥交换。",
                 Font = ThemePalette.CreateUiFont(7.75f),
                 AutoSize = true,
                 Location = new Point(S(16), S(52)),
                 BackColor = Color.Transparent,
             };
+            BindText(lblKeyNote, "区分大小写，至少 16 位；若使用「通过 IP 配对」，双方会自动完成安全密钥交换。", "Case-sensitive, minimum 16 chars. Keys sync automatically when using Pair by IP.");
             RegisterThemeBinding(p => lblKeyNote.ForeColor = p.MutedText);
 
             _keyBodyPanel.Controls.Add(_textBoxEnc);
@@ -941,13 +1309,13 @@ namespace MouseWithoutBorders
 
             _linkReconfigure = new LinkLabel
             {
-                Text = "清空矩阵并重置向导",
                 Font = ThemePalette.CreateUiFont(8.5f),
                 AutoSize = true,
                 LinkBehavior = LinkBehavior.HoverUnderline,
                 Location = new Point(0, S(14)),
                 BackColor = Color.Transparent,
             };
+            BindText(_linkReconfigure, "清空矩阵并重置向导", "Reset matrix & wizard");
             _linkReconfigure.LinkClicked += LinkLabelReConfigure_LinkClicked;
             RegisterThemeBinding(p =>
             {
@@ -958,20 +1326,20 @@ namespace MouseWithoutBorders
 
             _buttonOK = new FluentButton
             {
-                Text = "应用更改",
                 Variant = FluentButtonVariant.Primary,
                 Size = new Size(S(102), S(34)),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
             };
+            BindText(_buttonOK, "应用更改", "Apply");
             _buttonOK.Click += ButtonOK_Click;
 
             _buttonReconnect = new FluentButton
             {
-                Text = "重新连接",
                 Variant = FluentButtonVariant.Secondary,
-                Size = new Size(S(92), S(34)),
+                Size = new Size(S(96), S(34)),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
             };
+            BindText(_buttonReconnect, "重新连接", "Reconnect");
             _buttonReconnect.Click += ButtonReconnect_Click;
 
             _devicesBottomBar.Controls.Add(_linkReconfigure);
@@ -1051,7 +1419,7 @@ namespace MouseWithoutBorders
         {
             _keyVisible = visible;
             _textBoxEnc.PasswordChar = visible ? (char)0 : '*';
-            _buttonToggleKey.Text = visible ? "隐藏" : "显示";
+            _buttonToggleKey.Text = visible ? Loc.T("隐藏", "Hide") : Loc.T("显示", "Show");
         }
 
         private void UpdateElevationStatusUi()
@@ -1066,8 +1434,8 @@ namespace MouseWithoutBorders
 
             if (!elevated)
             {
-                _privilegeTitleLabel.Text = "当前为普通权限运行";
-                _privilegeSubtitleLabel.Text = "在客户端打开游戏、任务管理器等高权限窗口时可能无法点击操作";
+                _privilegeTitleLabel.Text = Loc.T("当前为普通权限运行", "Running with standard privileges");
+                _privilegeSubtitleLabel.Text = Loc.T("在客户端打开游戏、任务管理器等高权限窗口时可能无法点击操作", "Elevated windows (games, Task Manager) may block remote clicks or keys");
                 _buttonRestartAsAdmin.Visible = true;
             }
 
@@ -1127,15 +1495,15 @@ namespace MouseWithoutBorders
             {
                 if (invalidKey)
                 {
-                    _devicesConnPill.Text = "密钥不匹配 · 请核对密钥";
+                    _devicesConnPill.Text = Loc.T("密钥不匹配 · 请核对密钥", "Key mismatch · Check key");
                 }
                 else if (connected > 0)
                 {
-                    _devicesConnPill.Text = $"已连接 {connected} 台 · TCP 15100/15101";
+                    _devicesConnPill.Text = Loc.F("已连接 {0} 台 · TCP 15100/15101", "{0} connected · TCP 15100/15101", connected);
                 }
                 else
                 {
-                    _devicesConnPill.Text = "等待连接 · TCP 15100/15101";
+                    _devicesConnPill.Text = Loc.T("等待连接 · TCP 15100/15101", "Waiting · TCP 15100/15101");
                 }
 
                 ApplyConnectionSummaryTheme(ThemeManager.Current);
@@ -1189,22 +1557,22 @@ namespace MouseWithoutBorders
 
             var lblTitle = new Label
             {
-                Text = "操控与剪贴板",
                 Font = ThemePalette.CreateUiFont(16f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(0, 0),
                 BackColor = Color.Transparent,
             };
+            BindText(lblTitle, "操控与剪贴板", "Controls & Clipboard");
             RegisterThemeBinding(p => lblTitle.ForeColor = p.Text);
 
             var lblSub = new Label
             {
-                Text = "调整鼠标跨屏行为、剪贴板与文件传输以及外观主题",
                 Font = ThemePalette.CreateUiFont(8.75f),
                 AutoSize = true,
                 Location = new Point(S(1), S(32)),
                 BackColor = Color.Transparent,
             };
+            BindText(lblSub, "调整鼠标跨屏行为、剪贴板与文件传输以及外观主题", "Configure mouse switching, clipboard/file sharing, appearance, and language");
             RegisterThemeBinding(p => lblSub.ForeColor = p.MutedText);
 
             // Group 1: Controls
@@ -1212,26 +1580,26 @@ namespace MouseWithoutBorders
             _comboEasyMouseOption = new FluentComboBox
             {
                 Name = "comboBoxEasyMouseOption",
-                Size = new Size(S(154), S(30)),
+                Size = new Size(S(162), S(30)),
             };
-            _comboEasyMouseOption.Items.AddRange(EasyMouseItems);
+            _comboEasyMouseOption.Items.AddRange(GetEasyMouseItems());
             _comboEasyMouseOption.SelectedIndexChanged += ComboBoxEasyMouseOption_SelectedIndexChanged;
 
-            _toggleHideMouse = CreateToggle("切换后隐藏鼠标指针", (_, _) =>
+            _toggleHideMouse = CreateToggle("切换后隐藏鼠标指针", "Hide cursor on switch", (_, _) =>
             {
                 if (!loadingUi)
                 {
                     Setting.Values.HideMouse = _toggleHideMouse.Checked;
                 }
             });
-            _toggleMoveRelatively = CreateToggle("相对移动鼠标", (_, _) =>
+            _toggleMoveRelatively = CreateToggle("相对移动鼠标", "Relative mouse movement", (_, _) =>
             {
                 if (!loadingUi)
                 {
                     Setting.Values.MoveMouseRelatively = _toggleMoveRelatively.Checked;
                 }
             });
-            _toggleCircle = CreateToggle("鼠标环绕", (_, _) =>
+            _toggleCircle = CreateToggle("鼠标环绕", "Wrap mouse", (_, _) =>
             {
                 if (!loadingUi && Setting.Values.MatrixCircle != _toggleCircle.Checked)
                 {
@@ -1239,14 +1607,14 @@ namespace MouseWithoutBorders
                     MachineStuff.SendMachineMatrix();
                 }
             });
-            _toggleBlockCorners = CreateToggle("在屏幕角落阻止跨屏", (_, _) =>
+            _toggleBlockCorners = CreateToggle("在屏幕角落阻止跨屏", "Block at screen corners", (_, _) =>
             {
                 if (!loadingUi)
                 {
                     Setting.Values.BlockMouseAtCorners = _toggleBlockCorners.Checked;
                 }
             });
-            _toggleDrawMouse = CreateToggle("绘制远程鼠标指针", (_, _) =>
+            _toggleDrawMouse = CreateToggle("绘制远程鼠标指针", "Draw remote cursor", (_, _) =>
             {
                 if (!loadingUi)
                 {
@@ -1256,7 +1624,7 @@ namespace MouseWithoutBorders
                     }
                 }
             });
-            _toggleBlockScreenSaver = CreateToggle("阻止其他电脑启动屏保", (_, _) =>
+            _toggleBlockScreenSaver = CreateToggle("阻止其他电脑启动屏保", "Block remote screen saver", (_, _) =>
             {
                 if (!loadingUi)
                 {
@@ -1264,20 +1632,20 @@ namespace MouseWithoutBorders
                 }
             });
 
-            PopulateSettingsCard(_cardControlsGroup, "操控", new (string, string, Control, Action<Label>)[]
+            PopulateSettingsCard(_cardControlsGroup, ("操控", "Mouse & Control"), new ((string, string), (string, string), Control, Action<Label>)[]
             {
-                ("轻松鼠标跨屏方式", "控制鼠标移出屏幕边缘时是否自动切换到另一台电脑", _comboEasyMouseOption, null),
-                ("切换后隐藏鼠标指针", "基于 Raw Input：切换后在移出位置隐藏或停留在边缘，不会拉回屏幕顶部", _toggleHideMouse, null),
-                ("相对移动鼠标", "发送相对位移而非绝对坐标，适用于游戏视角或高 DPI 缩放差异环境", _toggleMoveRelatively, null),
-                ("鼠标环绕", "从最右侧移出后回到最左侧屏幕", _toggleCircle, null),
-                ("在屏幕角落阻止跨屏", "防止操作窗口右上角关闭按钮时误切屏幕", _toggleBlockCorners, null),
-                ("绘制远程鼠标指针", "控制无物理鼠标的副机时显示指针", _toggleDrawMouse, null),
-                ("阻止其他电脑启动屏保", "保持已连接设备常亮待命", _toggleBlockScreenSaver, lbl => _lblBlockScreenSaverTitle = lbl),
+                (("轻松鼠标跨屏方式", "Easy Mouse mode"), ("控制鼠标移出屏幕边缘时是否自动切换到另一台电脑", "Choose when moving past a screen edge switches PCs"), _comboEasyMouseOption, null),
+                (("切换后隐藏鼠标指针", "Hide cursor on switch"), ("基于 Raw Input：切换后在移出位置隐藏或停留在边缘，不会拉回屏幕顶部", "Uses Raw Input to hide or park cursor at edge instead of jumping to top"), _toggleHideMouse, null),
+                (("相对移动鼠标", "Relative mouse movement"), ("发送相对位移而非绝对坐标，适用于游戏视角或高 DPI 缩放差异环境", "Send deltas instead of absolute coordinates for games and mixed DPI"), _toggleMoveRelatively, null),
+                (("鼠标环绕", "Wrap mouse"), ("从最右侧移出后回到最左侧屏幕", "Moving off the rightmost screen wraps back to the leftmost"), _toggleCircle, null),
+                (("在屏幕角落阻止跨屏", "Block at screen corners"), ("防止操作窗口右上角关闭按钮时误切屏幕", "Avoid accidental switches near window close buttons"), _toggleBlockCorners, null),
+                (("绘制远程鼠标指针", "Draw remote cursor"), ("控制无物理鼠标的副机时显示指针", "Show a cursor on PCs without a physical mouse attached"), _toggleDrawMouse, null),
+                (("阻止其他电脑启动屏保", "Block remote screen saver"), ("保持已连接设备常亮待命", "Keep connected PCs awake"), _toggleBlockScreenSaver, lbl => _lblBlockScreenSaverTitle = lbl),
             });
 
             // Group 2: Clipboard & Files
             _cardClipboardGroup = new FluentCard { CornerRadius = 10f };
-            _toggleShareClipboard = CreateToggle("共享剪贴板", (_, _) =>
+            _toggleShareClipboard = CreateToggle("共享剪贴板", "Share clipboard", (_, _) =>
             {
                 if (loadingUi)
                 {
@@ -1295,7 +1663,7 @@ namespace MouseWithoutBorders
                     Setting.Values.TransferFile = false;
                 }
             });
-            _toggleTransferFile = CreateToggle("传输文件（<100 MB）", (_, _) =>
+            _toggleTransferFile = CreateToggle("传输文件（<100 MB）", "Transfer files (<100 MB)", (_, _) =>
             {
                 if (loadingUi)
                 {
@@ -1305,7 +1673,7 @@ namespace MouseWithoutBorders
                 Setting.Values.TransferFile = _toggleTransferFile.Checked;
                 Clipboard.HasSwitchedMachineSinceLastCopy = true;
             });
-            _toggleClipNetStatus = CreateToggle("显示剪贴板与网络状态气泡提示", (_, _) =>
+            _toggleClipNetStatus = CreateToggle("显示剪贴板与网络状态气泡提示", "Show clipboard & network tips", (_, _) =>
             {
                 if (!loadingUi)
                 {
@@ -1313,23 +1681,40 @@ namespace MouseWithoutBorders
                 }
             });
 
-            PopulateSettingsCard(_cardClipboardGroup, "剪贴板与文件", new (string, string, Control, Action<Label>)[]
+            PopulateSettingsCard(_cardClipboardGroup, ("剪贴板与文件", "Clipboard & Files"), new ((string, string), (string, string), Control, Action<Label>)[]
             {
-                ("共享剪贴板", "跨电脑复制粘贴文本与截图；若共享失效，可点击「重新连接」", _toggleShareClipboard, lbl => _lblShareClipboardTitle = lbl),
-                ("传输文件（<100 MB）", "支持跨屏幕复制粘贴文件与拖拽传输（默认保存至 桌面\\DWB\\）", _toggleTransferFile, lbl => _lblTransferFileTitle = lbl),
-                ("显示剪贴板与网络状态气泡提示", "在托盘区显示剪贴板同步与网络状态通知", _toggleClipNetStatus, null),
+                (("共享剪贴板", "Share clipboard"), ("跨电脑复制粘贴文本与截图；若共享失效，可点击「重新连接」", "Copy/paste text and images across PCs; click Reconnect if sync stalls"), _toggleShareClipboard, lbl => _lblShareClipboardTitle = lbl),
+                (("传输文件（<100 MB）", "Transfer files (<100 MB)"), ("支持跨屏幕复制粘贴文件与拖拽传输（默认保存至 桌面\\DWB\\）", "Copy/paste or drag files across screens (saved to Desktop\\DWB\\)"), _toggleTransferFile, lbl => _lblTransferFileTitle = lbl),
+                (("显示剪贴板与网络状态气泡提示", "Show clipboard & network tips"), ("在托盘区显示剪贴板同步与网络状态通知", "Show tray notifications for clipboard sync and network status"), _toggleClipNetStatus, null),
             });
 
             // Group 3: System & Appearance
             _cardSystemGroup = new FluentCard { CornerRadius = 10f };
-            _toggleRunAsAdmin = CreateToggle("启动时自动以管理员身份运行", CheckBoxRunAsAdmin_CheckedChanged);
+            _toggleRunAsAdmin = CreateToggle("启动时自动以管理员身份运行", "Run as administrator on startup", CheckBoxRunAsAdmin_CheckedChanged);
+            _toggleDebugMode = CreateToggle("调试模式（性能监控）", "Debug mode (performance monitor)", (_, _) =>
+            {
+                if (loadingUi)
+                {
+                    return;
+                }
+
+                bool enabled = _toggleDebugMode.Checked;
+                Setting.Values.DebugMode = enabled;
+                UpdateDebugModeUi(enabled);
+                if (!enabled)
+                {
+                    FrmDebugOverlay.CloseOverlay();
+                }
+            });
             _segThemeMode = new FluentSegmentedControl
             {
-                Items = new[] { "跟随系统", "浅色", "深色" },
-                OptionLabel = "界面主题",
                 Size = new Size(S(216), S(30)),
                 UseCardActiveStyle = true,
             };
+            BindSegmented(
+                _segThemeMode,
+                () => new[] { Loc.T("跟随系统", "System"), Loc.T("浅色", "Light"), Loc.T("深色", "Dark") },
+                () => Loc.T("界面主题", "Theme"));
             _segThemeMode.SelectedIndexChanged += (_, _) =>
             {
                 if (loadingUi)
@@ -1346,10 +1731,37 @@ namespace MouseWithoutBorders
                 ThemeManager.SetMode(mode, persist: true);
             };
 
-            PopulateSettingsCard(_cardSystemGroup, "系统与外观", new (string, string, Control, Action<Label>)[]
+            _segLanguage = new FluentSegmentedControl
             {
-                ("启动时自动以管理员身份运行", "确保游戏、任务管理器等高权限窗口可跨屏正常操作", _toggleRunAsAdmin, null),
-                ("界面主题", "立即切换桌无界窗口、向导与菜单的浅色/深色外观", _segThemeMode, null),
+                Size = new Size(S(216), S(30)),
+                UseCardActiveStyle = true,
+            };
+            BindSegmented(
+                _segLanguage,
+                () => new[] { Loc.T("跟随系统", "System"), "中文", "English" },
+                () => Loc.T("界面语言", "Language"));
+            _segLanguage.SelectedIndexChanged += (_, _) =>
+            {
+                if (loadingUi)
+                {
+                    return;
+                }
+
+                AppLanguage lang = _segLanguage.SelectedIndex switch
+                {
+                    1 => AppLanguage.ZhCn,
+                    2 => AppLanguage.EnUs,
+                    _ => AppLanguage.System,
+                };
+                LanguageManager.SetLanguage(lang, persist: true);
+            };
+
+            PopulateSettingsCard(_cardSystemGroup, ("系统与外观", "System & Appearance"), new ((string, string), (string, string), Control, Action<Label>)[]
+            {
+                (("启动时自动以管理员身份运行", "Run as administrator on startup"), ("确保游戏、任务管理器等高权限窗口可跨屏正常操作", "Allows controlling elevated windows such as games and Task Manager"), _toggleRunAsAdmin, null),
+                (("调试模式（性能监控）", "Debug mode (performance monitor)"), ("启用网络延迟 RTT、接收堆积与吞吐率实时诊断（关闭时零开销）", "Monitor live RTT, RX backlog, and throughput (zero overhead when off)"), _toggleDebugMode, null),
+                (("界面主题", "Theme"), ("立即切换桌无界窗口、向导与菜单的浅色/深色外观", "Switch light/dark appearance across windows, wizard, and menus"), _segThemeMode, null),
+                (("界面语言", "Language"), ("立即切换简体中文与英文界面", "Switch immediately between Chinese and English"), _segLanguage, null),
             });
 
             _controlsStack.Controls.Add(lblTitle);
@@ -1400,22 +1812,22 @@ namespace MouseWithoutBorders
 
             var lblTitle = new Label
             {
-                Text = "快捷键",
                 Font = ThemePalette.CreateUiFont(16f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(0, 0),
                 BackColor = Color.Transparent,
             };
+            BindText(lblTitle, "快捷键", "Hotkeys");
             RegisterThemeBinding(p => lblTitle.ForeColor = p.Text);
 
             var lblSub = new Label
             {
-                Text = "配置用于快速切换设备、锁定电脑与重连的全局快捷键",
                 Font = ThemePalette.CreateUiFont(8.75f),
                 AutoSize = true,
                 Location = new Point(S(1), S(32)),
                 BackColor = Color.Transparent,
             };
+            BindText(lblSub, "配置用于快速切换设备、锁定电脑与重连的全局快捷键", "Configure global shortcuts to switch PCs, lock, and reconnect");
             RegisterThemeBinding(p => lblSub.ForeColor = p.MutedText);
 
             _cardHotkeys = new FluentCard
@@ -1426,11 +1838,13 @@ namespace MouseWithoutBorders
 
             _segSwitchMachine = new FluentSegmentedControl
             {
-                OptionLabel = "切换目标电脑快捷键",
-                Items = new[] { "Ctrl+Alt+F1~F4", "1~4", "禁用" },
                 Size = new Size(S(336), S(30)),
                 UseCardActiveStyle = true,
             };
+            BindSegmented(
+                _segSwitchMachine,
+                () => new[] { "Ctrl+Alt+F1~F4", "1~4", DisabledText },
+                () => Loc.T("切换目标电脑快捷键", "Switch PC hotkey"));
             _segSwitchMachine.SelectedIndexChanged += (_, _) =>
             {
                 if (loadingUi)
@@ -1479,22 +1893,22 @@ namespace MouseWithoutBorders
                 }
             });
 
-            PopulateSettingsCard(_cardHotkeys, "全局快捷键", new (string, string, Control, Action<Label>)[]
+            PopulateSettingsCard(_cardHotkeys, ("全局快捷键", "Global Hotkeys"), new ((string, string), (string, string), Control, Action<Label>)[]
             {
-                ("切换目标电脑", "按快捷键直接将光标与键盘焦点跳转至指定电脑", _segSwitchMachine, null),
-                ("锁定所有电脑（双击）", "连续按两次此快捷键可同时锁定所有已连接电脑", WrapHotkeyPrefix(_comboLockMachine), null),
-                ("重新连接其他电脑", "当连接意外断开时，快速尝试重新建立连接", WrapHotkeyPrefix(_comboReconnect), null),
-                ("切换轻松鼠标", "快速在启用与禁用轻松鼠标自动跨屏之间切换", WrapHotkeyPrefix(_comboToggleEasyMouse), null),
-                ("切换多播模式（同步控制全部电脑）", "开启后键鼠输入将同时发送到所有已连接电脑", WrapHotkeyPrefix(_comboSwitch2AllPC), null),
+                (("切换目标电脑", "Switch target PC"), ("按快捷键直接将光标与键盘焦点跳转至指定电脑", "Jump cursor and keyboard focus directly to a PC"), _segSwitchMachine, null),
+                (("锁定所有电脑（双击）", "Lock all PCs (double-press)"), ("连续按两次此快捷键可同时锁定所有已连接电脑", "Press twice quickly to lock all connected computers"), WrapHotkeyPrefix(_comboLockMachine), null),
+                (("重新连接其他电脑", "Reconnect peers"), ("当连接意外断开时，快速尝试重新建立连接", "Quickly retry connections after a drop"), WrapHotkeyPrefix(_comboReconnect), null),
+                (("切换轻松鼠标", "Toggle Easy Mouse"), ("快速在启用与禁用轻松鼠标自动跨屏之间切换", "Toggle automatic edge switching on or off"), WrapHotkeyPrefix(_comboToggleEasyMouse), null),
+                (("切换多播模式（同步控制全部电脑）", "Toggle broadcast mode (all PCs)"), ("开启后键鼠输入将同时发送到所有已连接电脑", "Send input to all connected computers at once"), WrapHotkeyPrefix(_comboSwitch2AllPC), null),
             });
 
             var lblNote = new Label
             {
-                Text = "提示：若与其他软件热键冲突，可选择「禁用」或更换为不冲突的字母键。",
                 Font = ThemePalette.CreateUiFont(8f),
                 AutoSize = true,
                 BackColor = Color.Transparent,
             };
+            BindText(lblNote, "提示：若与其他软件热键冲突，可选择「禁用」或更换为不冲突的字母键。", "Tip: Choose \"Disabled\" or another letter if a hotkey conflicts with another app.");
             RegisterThemeBinding(p => lblNote.ForeColor = p.MutedText);
 
             page.Controls.Add(lblTitle);
@@ -1567,34 +1981,34 @@ namespace MouseWithoutBorders
 
             var lblTitle = new Label
             {
-                Text = "网络与 IP",
                 Font = ThemePalette.CreateUiFont(16f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(0, 0),
                 BackColor = Color.Transparent,
             };
+            BindText(lblTitle, "网络与 IP", "Network & IP");
             RegisterThemeBinding(p => lblTitle.ForeColor = p.Text);
 
             var lblSub = new Label
             {
-                Text = "配置子网限制、远程 IP 验证与静态主机名映射规则",
                 Font = ThemePalette.CreateUiFont(8.75f),
                 AutoSize = true,
                 Location = new Point(S(1), S(32)),
                 BackColor = Color.Transparent,
             };
+            BindText(lblSub, "配置子网限制、远程 IP 验证与静态主机名映射规则", "Configure subnet rules, IP validation, and static hostname mappings");
             RegisterThemeBinding(p => lblSub.ForeColor = p.MutedText);
 
             // Group 1: Network policies
             _cardNetworkOptions = new FluentCard { CornerRadius = 10f };
-            _toggleSameSubNet = CreateToggle("仅限同一子网", (_, _) =>
+            _toggleSameSubNet = CreateToggle("仅限同一子网", "Same subnet only", (_, _) =>
             {
                 if (!loadingUi)
                 {
                     Setting.Values.SameSubNetOnly = _toggleSameSubNet.Checked;
                 }
             });
-            _toggleReverseLookup = CreateToggle("验证远程计算机 IP 地址", (_, _) =>
+            _toggleReverseLookup = CreateToggle("验证远程计算机 IP 地址", "Validate remote PC IP", (_, _) =>
             {
                 if (!loadingUi)
                 {
@@ -1602,10 +2016,10 @@ namespace MouseWithoutBorders
                 }
             });
 
-            PopulateSettingsCard(_cardNetworkOptions, "网络安全", new (string, string, Control, Action<Label>)[]
+            PopulateSettingsCard(_cardNetworkOptions, ("网络安全", "Network Security"), new ((string, string), (string, string), Control, Action<Label>)[]
             {
-                ("仅限同一子网", "拒绝来自不同局域网子网的连接请求（跨网段或 VPN 使用时请关闭）", _toggleSameSubNet, lbl => _lblSameSubNetTitle = lbl),
-                ("验证远程计算机 IP 地址", "通过反向解析校验远程计算机身份是否与 IP 匹配", _toggleReverseLookup, lbl => _lblReverseLookupTitle = lbl),
+                (("仅限同一子网", "Same subnet only"), ("拒绝来自不同局域网子网的连接请求（跨网段或 VPN 使用时请关闭）", "Reject connections from other subnets (disable for VPN or routed LANs)"), _toggleSameSubNet, lbl => _lblSameSubNetTitle = lbl),
+                (("验证远程计算机 IP 地址", "Validate remote PC IP"), ("通过反向解析校验远程计算机身份是否与 IP 匹配", "Verify remote machine identity against reverse DNS lookup"), _toggleReverseLookup, lbl => _lblReverseLookupTitle = lbl),
             });
 
             // Group 2: Name2IP mapping
@@ -1617,22 +2031,22 @@ namespace MouseWithoutBorders
 
             _lblName2IpTitle = new Label
             {
-                Text = "计算机名 → IP 映射表",
                 Font = ThemePalette.CreateUiFont(10f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(S(18), S(14)),
                 BackColor = Color.Transparent,
             };
+            BindText(_lblName2IpTitle, "计算机名 → IP 映射表", "Hostname → IP Mappings");
             RegisterThemeBinding(p => _lblName2IpTitle.ForeColor = Setting.Values.Name2IpIsGpoConfigured ? p.MutedText : p.Text);
 
             var lblFormat = new Label
             {
-                Text = "格式：主机名 空格 IP（每行一条，例如：DESKTOP-PC 192.168.1.25）",
                 Font = ThemePalette.CreateUiFont(8f),
                 AutoSize = true,
                 Location = new Point(S(18), S(36)),
                 BackColor = Color.Transparent,
             };
+            BindText(lblFormat, "格式：主机名 空格 IP（每行一条，例如：DESKTOP-PC 192.168.1.25）", "Format: HOSTNAME <space> IP (one per line, e.g., DESKTOP-PC 192.168.1.25)");
             RegisterThemeBinding(p => lblFormat.ForeColor = p.MutedText);
 
             _textBoxName2Ip = new FluentTextBox
@@ -1643,8 +2057,8 @@ namespace MouseWithoutBorders
                 Location = new Point(S(18), S(60)),
                 Size = new Size(S(500), S(124)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                PlaceholderText = "示例：\r\nOFFICE-PC 192.168.1.10\r\nLAPTOP-DEV 192.168.1.24",
             };
+            BindPlaceholder(_textBoxName2Ip, "示例：\r\nOFFICE-PC 192.168.1.10\r\nLAPTOP-DEV 192.168.1.24", "Example:\r\nOFFICE-PC 192.168.1.10\r\nLAPTOP-DEV 192.168.1.24");
             _textBoxName2Ip.TextChanged += (_, _) =>
             {
                 if (!loadingUi)
@@ -1655,20 +2069,20 @@ namespace MouseWithoutBorders
 
             _buttonCopyMiniLog = new FluentButton
             {
-                Text = "复制精简诊断日志",
                 Variant = FluentButtonVariant.Secondary,
-                Size = new Size(S(136), S(32)),
+                Size = new Size(S(142), S(32)),
                 Location = new Point(S(18), S(198)),
             };
+            BindText(_buttonCopyMiniLog, "复制精简诊断日志", "Copy Diagnostics");
             _buttonCopyMiniLog.Click += ButtonCopyMiniLog_Click;
 
             _buttonSaveName2Ip = new FluentButton
             {
-                Text = "保存映射",
                 Variant = FluentButtonVariant.Primary,
-                Size = new Size(S(96), S(32)),
+                Size = new Size(S(102), S(32)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
             };
+            BindText(_buttonSaveName2Ip, "保存映射", "Save");
             _buttonSaveName2Ip.Click += ButtonSaveName2Ip_Click;
 
             _cardName2Ip.Controls.Add(_lblName2IpTitle);
@@ -1693,12 +2107,12 @@ namespace MouseWithoutBorders
 
             var lblPolicyTitle = new Label
             {
-                Text = "策略定义的计算机名与 IP 映射 [Managed]",
                 Font = ThemePalette.CreateUiFont(9.5f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(S(18), S(14)),
                 BackColor = Color.Transparent,
             };
+            BindText(lblPolicyTitle, "策略定义的计算机名与 IP 映射 [Managed]", "Policy-defined Hostname → IP Mappings [Managed]");
             RegisterThemeBinding(p => lblPolicyTitle.ForeColor = p.MutedText);
 
             _textBoxName2IpPolicy = new FluentTextBox
@@ -1785,12 +2199,12 @@ namespace MouseWithoutBorders
 
             var lblTitle = new Label
             {
-                Text = "关于",
                 Font = ThemePalette.CreateUiFont(16f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(0, 0),
                 BackColor = Color.Transparent,
             };
+            BindText(lblTitle, "关于", "About");
             RegisterThemeBinding(p => lblTitle.ForeColor = p.Text);
 
             // Hero Card
@@ -1813,22 +2227,25 @@ namespace MouseWithoutBorders
 
             var lblAppName = new Label
             {
-                Text = "桌无界 (Desk without Borders)",
                 Font = ThemePalette.CreateUiFont(14f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(S(94), S(20)),
                 BackColor = Color.Transparent,
             };
+            BindText(lblAppName, "桌无界 (Desk without Borders)", "Desk without Borders");
             RegisterThemeBinding(p => lblAppName.ForeColor = p.Text);
 
             var lblAppMeta = new Label
             {
-                Text = $"版本 v{Application.ProductVersion} · 作者 / 维护者：imsancn",
                 Font = ThemePalette.CreateUiFont(9f),
                 AutoSize = true,
                 Location = new Point(S(95), S(48)),
                 BackColor = Color.Transparent,
             };
+            BindText(
+                lblAppMeta,
+                $"版本 v{Application.ProductVersion} · 作者 / 维护者：imsancn",
+                $"Version v{Application.ProductVersion} · Maintainer: imsancn");
             RegisterThemeBinding(p => lblAppMeta.ForeColor = p.MutedText);
 
             var linkRepo = new LinkLabel
@@ -1895,11 +2312,11 @@ namespace MouseWithoutBorders
 
             var infoRows = new[]
             {
-                ("配置文件", settingsPath),
-                ("通信端口", "TCP 15100（剪贴板 / 文件） · TCP 15101（键鼠控制 / IP 配对）"),
-                ("运行组件", "DWB.exe / DWBHelper.exe / DWBService.exe"),
-                ("维护脚本", "install-service.ps1 / uninstall.ps1"),
-                ("上游致谢", "Truong Do 及 Microsoft PowerToys Mouse Without Borders (9c158304)"),
+                (("配置文件", "Config File"), (settingsPath, settingsPath)),
+                (("通信端口", "Ports"), ("TCP 15100（剪贴板 / 文件） · TCP 15101（键鼠控制 / IP 配对）", "TCP 15100 (Clipboard / Files) · TCP 15101 (Input / IP Pairing)")),
+                (("运行组件", "Components"), ("DWB.exe / DWBHelper.exe / DWBService.exe", "DWB.exe / DWBHelper.exe / DWBService.exe")),
+                (("维护脚本", "Scripts"), ("install-service.ps1 / uninstall.ps1", "install-service.ps1 / uninstall.ps1")),
+                (("上游致谢", "Credits"), ("Truong Do 及 Microsoft PowerToys Mouse Without Borders (9c158304)", "Truong Do & Microsoft PowerToys Mouse Without Borders (9c158304)")),
             };
 
             int ry = S(16);
@@ -1908,28 +2325,28 @@ namespace MouseWithoutBorders
             {
                 var lblKey = new Label
                 {
-                    Text = infoRows[i].Item1,
                     Font = ThemePalette.CreateUiFont(8.75f, FontStyle.Bold),
                     AutoSize = false,
-                    Size = new Size(S(84), S(24)),
+                    Size = new Size(S(88), S(24)),
                     Location = new Point(S(20), ry),
                     TextAlign = ContentAlignment.MiddleLeft,
                     BackColor = Color.Transparent,
                 };
+                BindText(lblKey, infoRows[i].Item1.Item1, infoRows[i].Item1.Item2);
                 RegisterThemeBinding(p => lblKey.ForeColor = p.MutedText);
 
                 var lblVal = new Label
                 {
-                    Text = infoRows[i].Item2,
                     Font = i == 0 || i == 2 || i == 3 ? ThemePalette.CreateMonoFont(8.5f) : ThemePalette.CreateUiFont(8.75f),
                     AutoSize = false,
                     Size = new Size(S(460), S(24)),
-                    Location = new Point(S(110), ry),
+                    Location = new Point(S(114), ry),
                     TextAlign = ContentAlignment.MiddleLeft,
                     AutoEllipsis = true,
                     Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                     BackColor = Color.Transparent,
                 };
+                BindText(lblVal, infoRows[i].Item2.Item1, infoRows[i].Item2.Item2);
                 RegisterThemeBinding(p => lblVal.ForeColor = p.Text);
                 infoValLabels.Add(lblVal);
 
@@ -1954,11 +2371,11 @@ namespace MouseWithoutBorders
 
             var btnAboutDetails = new FluentButton
             {
-                Text = "查看贡献者与协议详情",
                 Variant = FluentButtonVariant.Secondary,
-                Size = new Size(S(172), S(32)),
+                Size = new Size(S(184), S(32)),
                 Location = new Point(S(20), ry + S(6)),
             };
+            BindText(btnAboutDetails, "查看贡献者与协议详情", "Contributors & License");
             btnAboutDetails.Click += (_, _) =>
             {
                 using var dlg = new FrmAbout();
@@ -2010,13 +2427,14 @@ namespace MouseWithoutBorders
 
         #region Fluent UI Building Helpers
 
-        private FluentToggleSwitch CreateToggle(string optionLabel, EventHandler changed)
+        private FluentToggleSwitch CreateToggle(string zhLabel, string enLabel, EventHandler changed)
         {
             var toggle = new FluentToggleSwitch
             {
-                OptionLabel = optionLabel,
+                OptionLabel = Loc.T(zhLabel, enLabel),
                 Size = new Size(S(46), S(24)),
             };
+            RegisterLanguageBinding(() => toggle.OptionLabel = Loc.T(zhLabel, enLabel));
             if (changed != null)
             {
                 toggle.CheckedChanged += changed;
@@ -2041,7 +2459,949 @@ namespace MouseWithoutBorders
             {
                 DwmHelper.ApplyDarkScrollBar(_pageAbout.Handle, dark);
             }
+
+            if (_pageDebug != null && _pageDebug.IsHandleCreated)
+            {
+                DwmHelper.ApplyDarkScrollBar(_pageDebug.Handle, dark);
+            }
+
+            if (_rtbLogs != null && _rtbLogs.IsHandleCreated)
+            {
+                DwmHelper.ApplyDarkScrollBar(_rtbLogs.Handle, dark);
+            }
         }
+
+        #region Page 5: 运行日志
+
+        private Panel BuildLogsPage()
+        {
+            var page = new Panel
+            {
+                BackColor = ThemeManager.Current.WindowBg,
+            };
+
+            _logsHeaderPanel = new Panel
+            {
+                Location = new Point(0, 0),
+                Height = S(58),
+                BackColor = Color.Transparent,
+            };
+
+            var lblTitle = new Label
+            {
+                Font = ThemePalette.CreateUiFont(16f, FontStyle.Bold),
+                AutoSize = true,
+                Location = new Point(0, 0),
+                BackColor = Color.Transparent,
+            };
+            BindText(lblTitle, "运行日志", "Logs");
+            RegisterThemeBinding(p => lblTitle.ForeColor = p.Text);
+
+            var lblSub = new Label
+            {
+                Font = ThemePalette.CreateUiFont(8.75f),
+                AutoSize = true,
+                Location = new Point(S(1), S(32)),
+                BackColor = Color.Transparent,
+            };
+            BindText(lblSub, "查看本机运行日志与异常记录（支持筛选、搜索与实时刷新）", "View local logs and exceptions with filtering, search, and auto-refresh");
+            RegisterThemeBinding(p => lblSub.ForeColor = p.MutedText);
+
+            _buttonLogOpenFolder = new FluentButton
+            {
+                Variant = FluentButtonVariant.Subtle,
+                Size = new Size(S(96), S(32)),
+            };
+            BindText(_buttonLogOpenFolder, "打开目录", "Open Folder");
+            _buttonLogOpenFolder.Click += (_, _) =>
+            {
+                try
+                {
+                    string dir = LogViewerService.GetLogDirectory();
+                    if (!string.IsNullOrEmpty(dir))
+                    {
+                        Directory.CreateDirectory(dir);
+                        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log(ex);
+                    Common.ShowToolTip(Loc.F("无法打开日志目录：{0}", "Unable to open log folder: {0}", ex.Message), 4000, ToolTipIcon.Warning, false);
+                }
+            };
+
+            _buttonLogCopy = new FluentButton
+            {
+                Variant = FluentButtonVariant.Secondary,
+                Size = new Size(S(90), S(32)),
+            };
+            BindText(_buttonLogCopy, "复制日志", "Copy Logs");
+            _buttonLogCopy.Click += (_, _) =>
+            {
+                string text = LogViewerService.FormatPlainText(_filteredLogs);
+                if (string.IsNullOrEmpty(text))
+                {
+                    Common.ShowToolTip(Loc.T("当前没有可复制的日志记录。", "No log entries to copy."), 2500, ToolTipIcon.Info, false);
+                    return;
+                }
+
+                try
+                {
+                    Clipboard.SetText(text);
+                    Common.ShowToolTip(Loc.F("已复制 {0} 条日志到剪贴板。", "Copied {0} log entries to clipboard.", _filteredLogs.Count), 3000, ToolTipIcon.Info, false);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log(ex);
+                }
+            };
+
+            _buttonLogRefresh = new FluentButton
+            {
+                Variant = FluentButtonVariant.Primary,
+                Size = new Size(S(76), S(32)),
+            };
+            BindText(_buttonLogRefresh, "刷新", "Refresh");
+            _buttonLogRefresh.Click += (_, _) => RefreshLogSourcesAndEntries(forceReload: true);
+
+            _logsHeaderPanel.Controls.Add(lblTitle);
+            _logsHeaderPanel.Controls.Add(lblSub);
+            _logsHeaderPanel.Controls.Add(_buttonLogOpenFolder);
+            _logsHeaderPanel.Controls.Add(_buttonLogCopy);
+            _logsHeaderPanel.Controls.Add(_buttonLogRefresh);
+            _logsHeaderPanel.Resize += (_, _) =>
+            {
+                int right = _logsHeaderPanel.ClientSize.Width;
+                _buttonLogRefresh.Location = new Point(right - _buttonLogRefresh.Width, S(8));
+                _buttonLogCopy.Location = new Point(_buttonLogRefresh.Left - _buttonLogCopy.Width - S(8), S(8));
+                _buttonLogOpenFolder.Location = new Point(_buttonLogCopy.Left - _buttonLogOpenFolder.Width - S(8), S(8));
+            };
+
+            // Filter toolbar card
+            _cardLogToolbar = new FluentCard
+            {
+                CornerRadius = 10f,
+                Height = S(86),
+            };
+
+            _lblLogSource = new Label
+            {
+                Font = ThemePalette.CreateUiFont(8.5f, FontStyle.Bold),
+                AutoSize = false,
+                Size = new Size(S(56), S(28)),
+                Location = new Point(S(14), S(11)),
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.Transparent,
+            };
+            BindText(_lblLogSource, "日志源", "Source");
+            RegisterThemeBinding(p => _lblLogSource.ForeColor = p.MutedText);
+
+            _comboLogSource = new FluentComboBox
+            {
+                Location = new Point(S(72), S(11)),
+                Size = new Size(S(260), S(30)),
+            };
+            _comboLogSource.SelectedIndexChanged += (_, _) =>
+            {
+                if (!_updatingLogSources)
+                {
+                    LoadSelectedLogSource(forceReload: true);
+                }
+            };
+
+            _segLogLevel = new FluentSegmentedControl
+            {
+                Size = new Size(S(228), S(30)),
+                SelectedIndex = 0,
+            };
+            BindSegmented(_segLogLevel, () => new[] { Loc.T("全部", "All"), Loc.T("错误", "Error"), Loc.T("警告", "Warn"), Loc.T("信息", "Info") });
+            _segLogLevel.SelectedIndexChanged += (_, _) => ApplyLogFilters(scrollToEnd: true);
+
+            _textLogSearch = new FluentTextBox
+            {
+                Location = new Point(S(14), S(46)),
+                Size = new Size(S(420), S(30)),
+            };
+            BindPlaceholder(_textLogSearch, "搜索关键词、IP、异常堆栈...", "Search keywords, IP, stack trace...");
+
+            _logSearchTimer = new System.Windows.Forms.Timer { Interval = 180 };
+            _logSearchTimer.Tick += (_, _) =>
+            {
+                _logSearchTimer.Stop();
+                ApplyLogFilters(scrollToEnd: true);
+            };
+            _textLogSearch.TextChanged += (_, _) =>
+            {
+                _logSearchTimer.Stop();
+                _logSearchTimer.Start();
+            };
+
+            _lblLogAutoRefresh = new Label
+            {
+                Font = ThemePalette.CreateUiFont(8.5f),
+                AutoSize = false,
+                Size = new Size(S(84), S(26)),
+                TextAlign = ContentAlignment.MiddleRight,
+                BackColor = Color.Transparent,
+            };
+            BindText(_lblLogAutoRefresh, "自动刷新", "Auto-refresh");
+            RegisterThemeBinding(p => _lblLogAutoRefresh.ForeColor = p.MutedText);
+
+            _toggleLogAutoRefresh = CreateToggle("自动刷新日志", "Auto-refresh logs", null);
+            _toggleLogAutoRefresh.Checked = true;
+
+            _cardLogToolbar.Controls.Add(_lblLogSource);
+            _cardLogToolbar.Controls.Add(_comboLogSource);
+            _cardLogToolbar.Controls.Add(_segLogLevel);
+            _cardLogToolbar.Controls.Add(_textLogSearch);
+            _cardLogToolbar.Controls.Add(_lblLogAutoRefresh);
+            _cardLogToolbar.Controls.Add(_toggleLogAutoRefresh);
+            _cardLogToolbar.Resize += (_, _) => LayoutLogToolbar();
+
+            // Log viewer card
+            _cardLogViewer = new FluentCard
+            {
+                CornerRadius = 10f,
+                Padding = new Padding(S(10), S(8), S(10), S(8)),
+            };
+
+            _rtbLogs = new RichTextBox
+            {
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                BorderStyle = BorderStyle.None,
+                WordWrap = false,
+                DetectUrls = false,
+                ScrollBars = RichTextBoxScrollBars.Both,
+                HideSelection = false,
+                BackColor = ThemeManager.Current.CardBg,
+                ForeColor = ThemeManager.Current.Text,
+            };
+            _rtbLogs.HandleCreated += (_, _) => DwmHelper.ApplyDarkScrollBar(_rtbLogs.Handle, ThemeManager.Current.IsDark);
+            _cardLogViewer.Controls.Add(_rtbLogs);
+
+            _lblLogStatus = new Label
+            {
+                Text = Loc.T("来源: --", "Source: --"),
+                Font = ThemePalette.CreateMonoFont(7.75f),
+                AutoSize = false,
+                Height = S(20),
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true,
+                BackColor = Color.Transparent,
+            };
+            RegisterThemeBinding(p => _lblLogStatus.ForeColor = p.MutedText);
+
+            page.Controls.Add(_logsHeaderPanel);
+            page.Controls.Add(_cardLogToolbar);
+            page.Controls.Add(_cardLogViewer);
+            page.Controls.Add(_lblLogStatus);
+            page.Resize += (_, _) => LayoutLogsPage();
+
+            return page;
+        }
+
+        private void LayoutLogToolbar()
+        {
+            if (_cardLogToolbar == null)
+            {
+                return;
+            }
+
+            int cw = _cardLogToolbar.ClientSize.Width;
+            int pad = S(14);
+            int row1Y = S(10);
+            int row2Y = S(46);
+
+            _segLogLevel.Location = new Point(Math.Max(pad, cw - pad - _segLogLevel.Width), row1Y);
+            int row1CenterY = row1Y + (_segLogLevel.Height / 2);
+            _lblLogSource.Location = new Point(pad, row1CenterY - (_lblLogSource.Height / 2));
+            int comboLeft = _lblLogSource.Right + S(4);
+            int comboW = Math.Max(S(140), _segLogLevel.Left - comboLeft - S(12));
+            _comboLogSource.Location = new Point(comboLeft, row1CenterY - (_comboLogSource.Height / 2));
+            _comboLogSource.Width = comboW;
+
+            int row2CenterY = row2Y + (_textLogSearch.Height / 2);
+            _toggleLogAutoRefresh.Location = new Point(Math.Max(pad, cw - pad - _toggleLogAutoRefresh.Width), row2CenterY - (_toggleLogAutoRefresh.Height / 2));
+            _lblLogAutoRefresh.Location = new Point(_toggleLogAutoRefresh.Left - _lblLogAutoRefresh.Width - S(6), row2CenterY - (_lblLogAutoRefresh.Height / 2));
+            int searchW = Math.Max(S(160), _lblLogAutoRefresh.Left - pad - S(12));
+            _textLogSearch.Location = new Point(pad, row2Y);
+            _textLogSearch.Width = searchW;
+        }
+
+        private void LayoutLogsPage()
+        {
+            if (_pageLogs == null || _logsHeaderPanel == null || _cardLogToolbar == null || _cardLogViewer == null || _lblLogStatus == null)
+            {
+                return;
+            }
+
+            int w = Math.Max(S(500), _pageLogs.ClientSize.Width);
+            int h = Math.Max(S(320), _pageLogs.ClientSize.Height);
+            int gap = S(10);
+
+            _logsHeaderPanel.Location = new Point(0, 0);
+            _logsHeaderPanel.Width = w;
+
+            int y = S(64);
+            _cardLogToolbar.Location = new Point(0, y);
+            _cardLogToolbar.Size = new Size(w, S(86));
+            LayoutLogToolbar();
+
+            y += _cardLogToolbar.Height + gap;
+            int statusH = S(20);
+            int viewerH = Math.Max(S(140), h - y - statusH - S(6));
+            _cardLogViewer.Location = new Point(0, y);
+            _cardLogViewer.Size = new Size(w, viewerH);
+
+            _lblLogStatus.Location = new Point(S(2), _cardLogViewer.Bottom + S(4));
+            _lblLogStatus.Size = new Size(w - S(4), statusH);
+        }
+
+        private void RefreshLogSourcesAndEntries(bool forceReload)
+        {
+            if (_comboLogSource == null || IsDisposed)
+            {
+                return;
+            }
+
+            string prevFilePath = (_comboLogSource.SelectedItem as LogSourceItem)?.FilePath;
+            bool prevWasMemory = (_comboLogSource.SelectedItem as LogSourceItem)?.IsMemory ?? false;
+            bool hadSelection = _comboLogSource.SelectedItem != null;
+
+            IReadOnlyList<LogSourceItem> sources = LogViewerService.ListSources();
+            _updatingLogSources = true;
+            try
+            {
+                _comboLogSource.BeginUpdate();
+                _comboLogSource.Items.Clear();
+                int targetIndex = 0;
+                for (int i = 0; i < sources.Count; i++)
+                {
+                    _comboLogSource.Items.Add(sources[i]);
+                    if (hadSelection)
+                    {
+                        if (prevWasMemory && sources[i].IsMemory)
+                        {
+                            targetIndex = i;
+                        }
+                        else if (!prevWasMemory && !sources[i].IsMemory && string.Equals(prevFilePath, sources[i].FilePath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            targetIndex = i;
+                        }
+                    }
+                }
+
+                if (_comboLogSource.Items.Count > 0)
+                {
+                    _comboLogSource.SelectedIndex = targetIndex;
+                }
+            }
+            finally
+            {
+                _comboLogSource.EndUpdate();
+                _updatingLogSources = false;
+            }
+
+            LoadSelectedLogSource(forceReload);
+        }
+
+        private void RefreshLogsIfChanged()
+        {
+            if (_comboLogSource == null || _comboLogSource.SelectedItem is not LogSourceItem source || IsDisposed)
+            {
+                return;
+            }
+
+            string sig = LogViewerService.GetSourceSignature(source);
+            if (!string.Equals(sig, _lastLogSignature, StringComparison.Ordinal))
+            {
+                LoadSelectedLogSource(forceReload: true);
+            }
+        }
+
+        private void LoadSelectedLogSource(bool forceReload)
+        {
+            if (_comboLogSource == null || _rtbLogs == null || IsDisposed)
+            {
+                return;
+            }
+
+            LogSourceItem source = _comboLogSource.SelectedItem as LogSourceItem;
+            string sig = LogViewerService.GetSourceSignature(source);
+            if (!forceReload && string.Equals(sig, _lastLogSignature, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _lastLogSignature = sig;
+            _lastLogLoad = LogViewerService.LoadEntries(source);
+            _loadedLogs = _lastLogLoad.Entries;
+            ApplyLogFilters(scrollToEnd: true);
+        }
+
+        private void ApplyLogFilters(bool scrollToEnd)
+        {
+            if (_rtbLogs == null || IsDisposed)
+            {
+                return;
+            }
+
+            int levelIdx = _segLogLevel?.SelectedIndex ?? 0;
+            string keyword = _textLogSearch?.Text;
+            _filteredLogs = LogViewerService.FilterEntries(_loadedLogs, levelIdx, keyword);
+
+            RenderFilteredLogsRtf(ThemeManager.Current, scrollToEnd);
+
+            if (_lblLogStatus != null)
+            {
+                string src = (_comboLogSource?.SelectedItem as LogSourceItem)?.IsMemory == true
+                    ? LogViewerService.MemorySourceDisplayName
+                    : (_lastLogLoad?.SourceLabel ?? "--");
+                int total = _lastLogLoad?.TotalCount ?? 0;
+                int errs = _lastLogLoad?.ErrorCount ?? 0;
+                int warns = _lastLogLoad?.WarningCount ?? 0;
+                int shown = Math.Min(_filteredLogs.Count, 500);
+                string tailHint = (_lastLogLoad?.TailTruncated ?? false) ? Loc.T(" (仅尾部 512KB)", " (last 512KB)") : string.Empty;
+                string capHint = _filteredLogs.Count > 500 ? Loc.F(" (渲染最新 {0})", " (showing latest {0})", shown) : string.Empty;
+                _lblLogStatus.Text = Loc.F(
+                    "来源: {0}{1}  ·  共 {2} 条 (错 {3} / 警 {4})  ·  匹配 {5} 条{6}",
+                    "Source: {0}{1}  ·  Total {2} (Err {3} / Warn {4})  ·  Match {5}{6}",
+                    src,
+                    tailHint,
+                    total,
+                    errs,
+                    warns,
+                    _filteredLogs.Count,
+                    capHint);
+            }
+        }
+
+        private void RenderFilteredLogsRtf(ThemePalette palette, bool scrollToEnd)
+        {
+            if (_rtbLogs == null || IsDisposed)
+            {
+                return;
+            }
+
+            string rtf = LogViewerService.BuildRtfDocument(_filteredLogs, palette, fontSizePt: 8.5f, maxDisplayEntries: 500);
+            _rtbLogs.SuspendLayout();
+            try
+            {
+                _rtbLogs.BackColor = palette.CardBg;
+                _rtbLogs.ForeColor = palette.Text;
+                _rtbLogs.Rtf = rtf;
+                if (scrollToEnd && _rtbLogs.TextLength > 0)
+                {
+                    _rtbLogs.SelectionStart = _rtbLogs.TextLength;
+                    _rtbLogs.ScrollToCaret();
+                }
+            }
+            finally
+            {
+                _rtbLogs.ResumeLayout(false);
+            }
+        }
+
+        #endregion
+
+        #region Page 6: 性能调试
+
+        private Panel BuildDebugPage()
+        {
+            var page = new Panel
+            {
+                AutoScroll = true,
+                BackColor = ThemeManager.Current.WindowBg,
+            };
+            page.HandleCreated += (_, _) => DwmHelper.ApplyDarkScrollBar(page.Handle, ThemeManager.Current.IsDark);
+
+            _debugStack = new Panel
+            {
+                Location = new Point(0, 0),
+                BackColor = Color.Transparent,
+            };
+
+            _debugHeaderPanel = new Panel
+            {
+                Location = new Point(0, 0),
+                Height = S(58),
+                BackColor = Color.Transparent,
+            };
+
+            var lblTitle = new Label
+            {
+                Font = ThemePalette.CreateUiFont(16f, FontStyle.Bold),
+                AutoSize = true,
+                Location = new Point(0, 0),
+                BackColor = Color.Transparent,
+            };
+            BindText(lblTitle, "性能调试", "Performance");
+            RegisterThemeBinding(p => lblTitle.ForeColor = p.Text);
+
+            var lblSub = new Label
+            {
+                Font = ThemePalette.CreateUiFont(8.75f),
+                AutoSize = true,
+                Location = new Point(S(1), S(32)),
+                BackColor = Color.Transparent,
+            };
+            BindText(lblSub, "实时监控网络延迟、接收堆积、发送耗时与吞吐率（每秒采样）", "Monitor live RTT, RX backlog, send latency, and throughput (1 Hz)");
+            RegisterThemeBinding(p => lblSub.ForeColor = p.MutedText);
+
+            _buttonDebugReset = new FluentButton
+            {
+                Variant = FluentButtonVariant.Subtle,
+                Size = new Size(S(96), S(32)),
+            };
+            BindText(_buttonDebugReset, "重置峰值", "Reset Peaks");
+            _buttonDebugReset.Click += (_, _) =>
+            {
+                PerformanceDiagnostics.ResetPeaks();
+                RefreshDebugPage();
+                Common.ShowToolTip(Loc.T("已重置性能峰值与趋势缓冲。", "Performance peaks and trend history reset."), 2500, ToolTipIcon.Info, false);
+            };
+
+            _buttonDebugCopy = new FluentButton
+            {
+                Variant = FluentButtonVariant.Secondary,
+                Size = new Size(S(102), S(32)),
+            };
+            BindText(_buttonDebugCopy, "复制快照", "Copy Snapshot");
+            _buttonDebugCopy.Click += (_, _) =>
+            {
+                string report = PerformanceDiagnostics.GetSnapshot().FormatDiagnosticReport();
+                Clipboard.SetText(report);
+                Common.ShowToolTip(Loc.T("性能诊断快照已复制到剪贴板。", "Performance snapshot copied to clipboard."), 4000, ToolTipIcon.Info, false);
+            };
+
+            _buttonDebugOverlay = new FluentButton
+            {
+                Text = Loc.T("置顶浮窗", "Overlay"),
+                Variant = FluentButtonVariant.Primary,
+                Size = new Size(S(98), S(32)),
+            };
+            _buttonDebugOverlay.Click += (_, _) =>
+            {
+                if (FrmDebugOverlay.IsOverlayVisible)
+                {
+                    FrmDebugOverlay.CloseOverlay();
+                    _buttonDebugOverlay.Text = Loc.T("置顶浮窗", "Overlay");
+                }
+                else
+                {
+                    FrmDebugOverlay.ShowOverlay();
+                    _buttonDebugOverlay.Text = Loc.T("关闭浮窗", "Close Overlay");
+                }
+            };
+
+            _debugHeaderPanel.Controls.Add(lblTitle);
+            _debugHeaderPanel.Controls.Add(lblSub);
+            _debugHeaderPanel.Controls.Add(_buttonDebugReset);
+            _debugHeaderPanel.Controls.Add(_buttonDebugCopy);
+            _debugHeaderPanel.Controls.Add(_buttonDebugOverlay);
+            _debugHeaderPanel.Resize += (_, _) =>
+            {
+                int right = _debugHeaderPanel.ClientSize.Width;
+                _buttonDebugOverlay.Location = new Point(right - _buttonDebugOverlay.Width, S(8));
+                _buttonDebugCopy.Location = new Point(_buttonDebugOverlay.Left - _buttonDebugCopy.Width - S(8), S(8));
+                _buttonDebugReset.Location = new Point(_buttonDebugCopy.Left - _buttonDebugReset.Width - S(8), S(8));
+            };
+
+            // 4 KPI Cards
+            var kpiLabels = new (string zh, string en)[]
+            {
+                ("网络延迟 (RTT)", "Latency (RTT)"),
+                ("接收堆积 (RX)", "RX Backlog"),
+                ("发送 / 钩子耗时", "TX / Hook Latency"),
+                ("收发速率 (TX/RX)", "Throughput (TX/RX)"),
+            };
+            _debugKpiCards = new FluentCard[4];
+            _debugKpiTitles = new Label[4];
+            _debugKpiValues = new Label[4];
+            _debugKpiSubs = new Label[4];
+
+            for (int i = 0; i < 4; i++)
+            {
+                var card = new FluentCard { CornerRadius = 10f, Height = S(84) };
+                var title = new Label
+                {
+                    Font = ThemePalette.CreateUiFont(7.75f, FontStyle.Bold),
+                    AutoSize = true,
+                    Location = new Point(S(14), S(11)),
+                    BackColor = Color.Transparent,
+                };
+                BindText(title, kpiLabels[i].zh, kpiLabels[i].en);
+                RegisterThemeBinding(p => title.ForeColor = p.MutedText);
+
+                var val = new Label
+                {
+                    Text = "--",
+                    Font = ThemePalette.CreateMonoFont(13f, FontStyle.Bold),
+                    AutoSize = false,
+                    Location = new Point(S(14), S(31)),
+                    Size = new Size(S(120), S(26)),
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    AutoEllipsis = true,
+                    BackColor = Color.Transparent,
+                };
+
+                var sub = new Label
+                {
+                    Text = "--",
+                    Font = ThemePalette.CreateMonoFont(7.25f),
+                    AutoSize = false,
+                    Location = new Point(S(14), S(59)),
+                    Size = new Size(S(120), S(16)),
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    AutoEllipsis = true,
+                    BackColor = Color.Transparent,
+                };
+                RegisterThemeBinding(p => sub.ForeColor = p.MutedText);
+
+                card.Controls.Add(title);
+                card.Controls.Add(val);
+                card.Controls.Add(sub);
+                card.Resize += (_, _) =>
+                {
+                    int iw = Math.Max(S(60), card.ClientSize.Width - S(28));
+                    val.Width = iw;
+                    sub.Width = iw;
+                };
+
+                _debugKpiCards[i] = card;
+                _debugKpiTitles[i] = title;
+                _debugKpiValues[i] = val;
+                _debugKpiSubs[i] = sub;
+                _debugStack.Controls.Add(card);
+            }
+
+            // Trend Chart Card
+            _cardDebugChart = new FluentCard
+            {
+                CornerRadius = 10f,
+                Height = S(164),
+                Padding = new Padding(S(8), S(8), S(8), S(8)),
+            };
+            _debugChart = new FluentPerfChart
+            {
+                Dock = DockStyle.Fill,
+            };
+            _cardDebugChart.Controls.Add(_debugChart);
+
+            // Per-Peer Table Card
+            _cardDebugPeers = new FluentCard
+            {
+                CornerRadius = 10f,
+                Height = S(148),
+            };
+            var lblPeersTitle = new Label
+            {
+                Font = ThemePalette.CreateUiFont(9.5f, FontStyle.Bold),
+                AutoSize = true,
+                Location = new Point(S(16), S(12)),
+                BackColor = Color.Transparent,
+            };
+            BindText(lblPeersTitle, "连接设备性能明细", "Connected Peer Metrics");
+            RegisterThemeBinding(p => lblPeersTitle.ForeColor = p.Text);
+
+            _debugPeersBody = new Panel
+            {
+                Location = new Point(S(16), S(38)),
+                Size = new Size(S(580), S(96)),
+                BackColor = Color.Transparent,
+            };
+            _debugPeersBody.Paint += PaintDebugPeersTable;
+
+            _cardDebugPeers.Controls.Add(lblPeersTitle);
+            _cardDebugPeers.Controls.Add(_debugPeersBody);
+            _cardDebugPeers.Resize += (_, _) =>
+            {
+                _debugPeersBody.Width = Math.Max(S(240), _cardDebugPeers.ClientSize.Width - S(32));
+                _debugPeersBody.Invalidate();
+            };
+
+            // System Strip
+            _lblDebugSysStrip = new Label
+            {
+                Text = Loc.T("输入模式: --   |   内存: -- MB   |   GC: --   |   发送错误: 0", "Input: --   |   Mem: -- MB   |   GC: --   |   TX Errors: 0"),
+                Font = ThemePalette.CreateMonoFont(7.75f),
+                AutoSize = false,
+                Height = S(20),
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.Transparent,
+            };
+            RegisterThemeBinding(p => _lblDebugSysStrip.ForeColor = p.MutedText);
+
+            _debugStack.Controls.Add(_debugHeaderPanel);
+            _debugStack.Controls.Add(_cardDebugChart);
+            _debugStack.Controls.Add(_cardDebugPeers);
+            _debugStack.Controls.Add(_lblDebugSysStrip);
+            page.Controls.Add(_debugStack);
+            page.Resize += (_, _) => LayoutDebugPage();
+
+            return page;
+        }
+
+        private void LayoutDebugPage()
+        {
+            if (_pageDebug == null || _debugStack == null || _debugKpiCards == null)
+            {
+                return;
+            }
+
+            int scrollReserve = _pageDebug.VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth + S(8) : S(8);
+            int w = Math.Max(S(500), _pageDebug.ClientSize.Width - scrollReserve);
+            int gap = S(10);
+
+            _debugHeaderPanel.Location = new Point(0, 0);
+            _debugHeaderPanel.Width = w;
+
+            int y = S(64);
+            int kpiGap = S(10);
+            int kpiW = Math.Max(S(110), (w - (kpiGap * 3)) / 4);
+            int kpiH = S(84);
+            for (int i = 0; i < 4; i++)
+            {
+                _debugKpiCards[i].Location = new Point(i * (kpiW + kpiGap), y);
+                _debugKpiCards[i].Size = new Size(i == 3 ? w - (3 * (kpiW + kpiGap)) : kpiW, kpiH);
+            }
+
+            y += kpiH + gap;
+            _cardDebugChart.Location = new Point(0, y);
+            _cardDebugChart.Size = new Size(w, S(162));
+
+            y += _cardDebugChart.Height + gap;
+            int peerCount = Math.Max(1, PerformanceDiagnostics.GetSnapshot().Peers.Count);
+            int tableBodyH = S(26) + (peerCount * S(26)) + S(6);
+            int cardPeersH = Math.Max(S(102), S(38) + tableBodyH + S(10));
+            _cardDebugPeers.Location = new Point(0, y);
+            _cardDebugPeers.Size = new Size(w, cardPeersH);
+            _debugPeersBody.Size = new Size(Math.Max(S(240), w - S(32)), tableBodyH);
+
+            y += cardPeersH + S(8);
+            _lblDebugSysStrip.Location = new Point(S(2), y);
+            _lblDebugSysStrip.Size = new Size(w - S(4), S(20));
+
+            _debugStack.Size = new Size(w, y + S(28));
+        }
+
+        private void LayoutNavButtons()
+        {
+            int y = S(4);
+            foreach (FluentNavButton btn in _navButtons)
+            {
+                if (!btn.Visible)
+                {
+                    continue;
+                }
+
+                btn.Left = S(12);
+                btn.Top = y;
+                y += S(43);
+            }
+        }
+
+        private void UpdateDebugModeUi(bool enabled)
+        {
+            if (_navButtons.Count > PageIndexDebug)
+            {
+                _navButtons[PageIndexDebug].Visible = enabled;
+                LayoutNavButtons();
+            }
+
+            if (!enabled && _currentPageIndex == PageIndexDebug)
+            {
+                SelectPage(PageIndexDevices);
+            }
+            else if (enabled && _currentPageIndex == PageIndexDebug)
+            {
+                RefreshDebugPage();
+            }
+        }
+
+        private void RefreshDebugPage()
+        {
+            if (_pageDebug == null || _debugKpiValues == null || IsDisposed)
+            {
+                return;
+            }
+
+            PerformanceSnapshot snap = PerformanceDiagnostics.GetSnapshot();
+            ThemePalette p = ThemeManager.Current;
+
+            if (_buttonDebugOverlay != null)
+            {
+                _buttonDebugOverlay.Text = FrmDebugOverlay.IsOverlayVisible
+                    ? Loc.T("关闭浮窗", "Close Overlay")
+                    : Loc.T("置顶浮窗", "Overlay");
+            }
+
+            // KPI 0: RTT
+            if (snap.CurrentRttMs.HasValue)
+            {
+                _debugKpiValues[0].Text = string.Create(CultureInfo.InvariantCulture, $"{snap.CurrentRttMs.Value:F1} ms");
+                _debugKpiValues[0].ForeColor = snap.CurrentRttMs.Value >= 40 ? p.Error : (snap.CurrentRttMs.Value >= 15 ? p.Warn : p.Success);
+                _debugKpiSubs[0].Text = Loc.F("峰 {0:F1} · 抖动 {1:F1}", "peak {0:F1} · jitter {1:F1}", snap.MaxRttMs ?? snap.CurrentRttMs.Value, snap.JitterMs ?? 0);
+            }
+            else
+            {
+                _debugKpiValues[0].Text = snap.Peers.Count == 0 ? Loc.T("离线", "Offline") : Loc.T("受限", "Limited");
+                _debugKpiValues[0].ForeColor = p.MutedText;
+                _debugKpiSubs[0].Text = snap.RttStatusText;
+            }
+
+            // KPI 1: RX Backlog
+            _debugKpiValues[1].Text = Loc.F("{0} 帧", "{0} fr", snap.RxBacklogFrames);
+            _debugKpiValues[1].ForeColor = snap.RxBacklogFrames >= 100 ? p.Error : (snap.RxBacklogFrames >= 20 ? p.Warn : p.Text);
+            _debugKpiSubs[1].Text = Loc.F("{0} B · 峰 {1} 帧", "{0} B · peak {1} fr", snap.RxBacklogBytes, snap.MaxRxBacklogFrames);
+
+            // KPI 2: Send / Hook
+            _debugKpiValues[2].Text = string.Create(CultureInfo.InvariantCulture, $"{snap.SendMaxMs:F2} ms");
+            _debugKpiValues[2].ForeColor = snap.SendMaxMs >= 20 ? p.Error : (snap.SendMaxMs >= 5 ? p.Warn : p.Accent);
+            _debugKpiSubs[2].Text = Loc.F("均 {0:F2}ms · 慢 {1}", "avg {0:F2}ms · slow {1}", snap.SendAvgMs, snap.SlowSend5ms);
+
+            // KPI 3: Throughput
+            _debugKpiValues[3].Text = string.Create(CultureInfo.InvariantCulture, $"{snap.TxTotalPerSec}/{snap.RxTotalPerSec}/s");
+            _debugKpiValues[3].ForeColor = p.Text;
+            _debugKpiSubs[3].Text = Loc.F("鼠 {0}/{1} · 去重 {2}/s", "mouse {0}/{1} · dup {2}/s", snap.TxMousePerSec, snap.RxMousePerSec, snap.DupSkippedPerSec);
+
+            _debugChart.SetHistory(snap.History);
+
+            _lblDebugSysStrip.Text = Loc.F(
+                "输入: {0}  ·  钩子峰 {1:F2}ms  ·  锁峰 {2:F2}ms  ·  内存 {3:F1} MB  ·  GC {4}/{5}/{6}  ·  错误 {7}",
+                "Input: {0}  ·  Hook peak {1:F2}ms  ·  Lock peak {2:F2}ms  ·  Mem {3:F1} MB  ·  GC {4}/{5}/{6}  ·  Err {7}",
+                snap.UsingHookFallback ? Loc.T("钩子回退", "Hook Fallback") : "Raw Input",
+                snap.HookMaxMs,
+                snap.SendLockWaitMaxMs,
+                snap.WorkingSetMb,
+                snap.GcGen0,
+                snap.GcGen1,
+                snap.GcGen2,
+                snap.SendErrors);
+
+            LayoutDebugPage();
+            _debugPeersBody.Invalidate();
+        }
+
+        private void PaintDebugPeersTable(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            ThemePalette p = ThemeManager.Current;
+            float s = DeviceDpi / 96f;
+            int w = _debugPeersBody.Width;
+
+            PerformanceSnapshot snap = PerformanceDiagnostics.GetSnapshot();
+            IReadOnlyList<PeerMetricSnapshot> peers = snap.Peers;
+
+            float[] ratios = { 0.21f, 0.19f, 0.13f, 0.18f, 0.15f, 0.14f };
+            string[] headers =
+            {
+                Loc.T("设备", "Device"),
+                Loc.T("IP 地址", "IP Address"),
+                Loc.T("通道", "Channel"),
+                Loc.T("RTT (当前/峰)", "RTT (Cur/Peak)"),
+                Loc.T("RX 堆积", "RX Queue"),
+                Loc.T("发送峰值", "TX Peak"),
+            };
+
+            int headerH = S(24);
+            using var headerFont = ThemePalette.CreateUiFont(7.75f, FontStyle.Bold);
+            using var cellFont = ThemePalette.CreateMonoFont(7.75f);
+            using var sepPen = new Pen(p.Separator, 1f);
+
+            int cx = 0;
+            for (int c = 0; c < headers.Length; c++)
+            {
+                int cw = c == headers.Length - 1 ? w - cx : (int)Math.Round(w * ratios[c]);
+                TextRenderer.DrawText(
+                    g,
+                    headers[c],
+                    headerFont,
+                    new Rectangle(cx, 0, cw, headerH),
+                    p.MutedText,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                cx += cw;
+            }
+
+            g.DrawLine(sepPen, 0, headerH, w, headerH);
+
+            if (peers.Count == 0)
+            {
+                TextRenderer.DrawText(
+                    g,
+                    Loc.T("当前暂无已连接的远端设备", "No remote peers connected"),
+                    ThemePalette.CreateUiFont(8.5f),
+                    new Rectangle(0, headerH + S(4), w, S(28)),
+                    p.MutedText,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                return;
+            }
+
+            int rowH = S(26);
+            int y = headerH + S(2);
+            for (int r = 0; r < peers.Count; r++)
+            {
+                PeerMetricSnapshot peer = peers[r];
+                string rttText = peer.LastRttMs.HasValue
+                    ? string.Create(CultureInfo.InvariantCulture, $"{peer.LastRttMs.Value:F1}/{peer.MaxRttMs ?? peer.LastRttMs.Value:F1}ms")
+                    : peer.PingStatus;
+                string rxText = Loc.F("{0}帧 ({1}B)", "{0}fr ({1}B)", peer.RxBacklogFrames, peer.RxBacklogBytes);
+                string sendText = string.Create(CultureInfo.InvariantCulture, $"{peer.SendMaxMs:F2}ms");
+
+                string[] cols =
+                {
+                    peer.MachineName,
+                    string.IsNullOrWhiteSpace(peer.IpAddress) ? "--" : peer.IpAddress,
+                    peer.ChannelSummary,
+                    rttText,
+                    rxText,
+                    sendText,
+                };
+
+                cx = 0;
+                for (int c = 0; c < cols.Length; c++)
+                {
+                    int cw = c == cols.Length - 1 ? w - cx : (int)Math.Round(w * ratios[c]);
+                    Color fg = p.Text;
+                    if (c == 3 && peer.LastRttMs.HasValue)
+                    {
+                        fg = peer.LastRttMs.Value >= 40 ? p.Error : (peer.LastRttMs.Value >= 15 ? p.Warn : p.Success);
+                    }
+                    else if (c == 4 && peer.RxBacklogFrames >= 20)
+                    {
+                        fg = peer.RxBacklogFrames >= 100 ? p.Error : p.Warn;
+                    }
+                    else if (c == 5 && peer.SendMaxMs >= 5)
+                    {
+                        fg = peer.SendMaxMs >= 20 ? p.Error : p.Warn;
+                    }
+                    else if (c == 1 || c == 2)
+                    {
+                        fg = p.MutedText;
+                    }
+
+                    TextRenderer.DrawText(
+                        g,
+                        cols[c],
+                        c == 0 ? headerFont : cellFont,
+                        new Rectangle(cx, y, cw, rowH),
+                        fg,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    cx += cw;
+                }
+
+                if (r < peers.Count - 1)
+                {
+                    g.DrawLine(sepPen, 0, y + rowH, w, y + rowH);
+                }
+
+                y += rowH;
+            }
+        }
+
+        #endregion
 
         private FluentComboBox CreateHotkeyCombo(string name, EventHandler selectedIndexChanged)
         {
@@ -2050,7 +3410,7 @@ namespace MouseWithoutBorders
                 Name = name,
                 Size = new Size(S(88), S(30)),
             };
-            combo.Items.AddRange(HotkeyLetterItems);
+            combo.Items.AddRange(GetHotkeyLetterItems());
             combo.SelectedIndexChanged += selectedIndexChanged;
             return combo;
         }
@@ -2069,20 +3429,20 @@ namespace MouseWithoutBorders
 
         private void PopulateSettingsCard(
             FluentCard card,
-            string groupHeader,
-            (string title, string subtitle, Control control, Action<Label> captureTitle)[] rows)
+            (string zh, string en) groupHeader,
+            ((string zh, string en) title, (string zh, string en) subtitle, Control control, Action<Label> captureTitle)[] rows)
         {
             int y = S(12);
-            if (!string.IsNullOrEmpty(groupHeader))
+            if (!string.IsNullOrEmpty(groupHeader.zh) || !string.IsNullOrEmpty(groupHeader.en))
             {
                 var lblGroup = new Label
                 {
-                    Text = groupHeader,
                     Font = ThemePalette.CreateUiFont(10f, FontStyle.Bold),
                     AutoSize = true,
                     Location = new Point(S(18), y),
                     BackColor = Color.Transparent,
                 };
+                BindText(lblGroup, groupHeader.zh, groupHeader.en);
                 RegisterThemeBinding(p => lblGroup.ForeColor = p.Text);
                 card.Controls.Add(lblGroup);
                 y += S(28);
@@ -2092,8 +3452,8 @@ namespace MouseWithoutBorders
 
             for (int i = 0; i < rows.Length; i++)
             {
-                var (titleText, subtitleText, ctrl, captureTitle) = rows[i];
-                bool hasSubtitle = !string.IsNullOrEmpty(subtitleText);
+                var (titlePair, subtitlePair, ctrl, captureTitle) = rows[i];
+                bool hasSubtitle = !string.IsNullOrEmpty(subtitlePair.zh) || !string.IsNullOrEmpty(subtitlePair.en);
                 int rowH = hasSubtitle ? S(52) : S(42);
 
                 var row = new Panel
@@ -2105,12 +3465,12 @@ namespace MouseWithoutBorders
 
                 var lblRowTitle = new Label
                 {
-                    Text = titleText,
                     Font = ThemePalette.CreateUiFont(9.25f, FontStyle.Regular),
                     AutoSize = true,
                     Location = new Point(0, hasSubtitle ? S(7) : S(12)),
                     BackColor = Color.Transparent,
                 };
+                BindText(lblRowTitle, titlePair.zh, titlePair.en);
                 RegisterThemeBinding(p => lblRowTitle.ForeColor = lblRowTitle.Enabled ? p.Text : p.DisabledText);
                 captureTitle?.Invoke(lblRowTitle);
 
@@ -2119,7 +3479,6 @@ namespace MouseWithoutBorders
                 {
                     lblRowSub = new Label
                     {
-                        Text = subtitleText,
                         Font = ThemePalette.CreateUiFont(7.75f),
                         AutoSize = false,
                         Size = new Size(S(380), S(18)),
@@ -2127,6 +3486,7 @@ namespace MouseWithoutBorders
                         AutoEllipsis = true,
                         BackColor = Color.Transparent,
                     };
+                    BindText(lblRowSub, subtitlePair.zh, subtitlePair.en);
                     RegisterThemeBinding(p => lblRowSub.ForeColor = p.MutedText);
                     row.Controls.Add(lblRowSub);
                 }
@@ -2196,12 +3556,13 @@ namespace MouseWithoutBorders
         private static HotkeySettings ComboTextToHotkey(string text, HotkeySettings existing)
         {
             _ = existing;
-            if (string.IsNullOrWhiteSpace(text) || text.Equals(DisabledText, StringComparison.OrdinalIgnoreCase))
+            string trimmed = text?.Trim() ?? string.Empty;
+            if (trimmed.Length != 1)
             {
                 return new HotkeySettings(false, false, false, false, 0);
             }
 
-            char ch = char.ToUpperInvariant(text.Trim()[0]);
+            char ch = char.ToUpperInvariant(trimmed[0]);
             if (ch is < 'A' or > 'Z')
             {
                 return new HotkeySettings(false, false, false, false, 0);
@@ -2248,8 +3609,28 @@ namespace MouseWithoutBorders
             LoadSettingsToUI();
             UpdateKeyTextBox();
             SyncThemeModeControl();
+            SyncLanguageControl();
             UpdateElevationStatusUi();
             UpdateConnectionSummaryUi();
+
+            if (_helperTimerCounter % 2 == 0)
+            {
+                bool debugEnabled = Setting.Values.DebugMode;
+                if (_navButtons.Count > PageIndexDebug && _navButtons[PageIndexDebug].Visible != debugEnabled)
+                {
+                    UpdateDebugModeUi(debugEnabled);
+                }
+
+                if (!debugEnabled && FrmDebugOverlay.IsOverlayVisible)
+                {
+                    FrmDebugOverlay.CloseOverlay();
+                }
+
+                if (debugEnabled && _pageDebug != null && _pageDebug.Visible)
+                {
+                    RefreshDebugPage();
+                }
+            }
         }
 
         private void LoadMachines()
@@ -2295,6 +3676,103 @@ namespace MouseWithoutBorders
                     }
                 }
             }
+
+            RefreshLocalIpCache(force: true);
+            UpdateMachineIpAddresses();
+        }
+
+        private void RefreshLocalIpCache(bool force = false)
+        {
+            long now = Environment.TickCount64;
+            if (!force && _lastLocalIpRefreshTick != 0 && now - _lastLocalIpRefreshTick < 5000)
+            {
+                return;
+            }
+
+            _cachedLocalIps = SocketStuff.GetLocalIPv4Addresses();
+            _lastLocalIpRefreshTick = now;
+        }
+
+        private static string ResolveConfiguredPeerIp(string machineName)
+        {
+            if (string.IsNullOrWhiteSpace(machineName))
+            {
+                return null;
+            }
+
+            string trimmed = machineName.Trim();
+            foreach (string line in SocketStuff.GetName2IpMappingLines(Setting.Values.Name2IpPolicyList, Setting.Values.Name2IP))
+            {
+                string[] parts = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 &&
+                    parts[0].Equals(trimmed, StringComparison.OrdinalIgnoreCase) &&
+                    IPAddress.TryParse(parts[1], out IPAddress mappedIp))
+                {
+                    IPAddress normalized = SocketStuff.NormalizePeerAddress(mappedIp);
+                    if (normalized != null)
+                    {
+                        return normalized.ToString();
+                    }
+                }
+            }
+
+            if (IPAddress.TryParse(trimmed, out IPAddress directIp))
+            {
+                IPAddress normalized = SocketStuff.NormalizePeerAddress(directIp);
+                if (normalized != null)
+                {
+                    return normalized.ToString();
+                }
+            }
+
+            return null;
+        }
+
+        private void UpdateMachineIpAddresses(Dictionary<string, IPAddress> socketAddresses = null)
+        {
+            RefreshLocalIpCache();
+
+            foreach (Machine m in machines)
+            {
+                if (m == null)
+                {
+                    continue;
+                }
+
+                if (m.LocalHost)
+                {
+                    m.IpAddress = _cachedLocalIps.Count > 0 ? _cachedLocalIps[0].ToString() : string.Empty;
+                    m.AllIpAddressesTooltip = _cachedLocalIps.Count > 1
+                        ? string.Join(" / ", _cachedLocalIps.Select(ip => ip.ToString()))
+                        : m.IpAddress;
+                }
+                else if (!m.MachineEnabled || string.IsNullOrWhiteSpace(m.MachineName))
+                {
+                    m.IpAddress = string.Empty;
+                    m.AllIpAddressesTooltip = string.Empty;
+                }
+                else
+                {
+                    string name = m.MachineName.Trim();
+                    string resolved = null;
+
+                    if (socketAddresses != null && socketAddresses.TryGetValue(name, out IPAddress liveIp) && liveIp != null)
+                    {
+                        resolved = liveIp.ToString();
+                    }
+                    else if (SocketStuff.TryGetKnownPeerAddress(name, out IPAddress knownIp) && knownIp != null)
+                    {
+                        resolved = knownIp.ToString();
+                    }
+                    else
+                    {
+                        resolved = ResolveConfiguredPeerIp(name);
+                    }
+
+                    m.IpAddress = resolved ?? string.Empty;
+                    m.AllIpAddressesTooltip = m.IpAddress;
+                }
+            }
         }
 
         private void LoadSettingsToUI()
@@ -2327,6 +3805,8 @@ namespace MouseWithoutBorders
                 _toggleMoveRelatively.Checked = Setting.Values.MoveMouseRelatively;
                 _toggleClipNetStatus.Checked = Setting.Values.ShowClipNetStatus;
                 _toggleRunAsAdmin.Checked = Setting.Values.RunAsAdministrator;
+                _toggleDebugMode.Checked = Setting.Values.DebugMode;
+                UpdateDebugModeUi(Setting.Values.DebugMode);
 
                 _segSwitchMachine.SelectedIndex = Setting.Values.HotKeySwitchMachine == (int)VK.F1
                     ? 0
@@ -2496,7 +3976,7 @@ namespace MouseWithoutBorders
                 InitAndCleanup.ReopenSocketDueToReadError = true;
                 Common.ReopenSockets(true);
                 MachineStuff.SendMachineMatrix();
-                Common.ShowToolTip("正在重新连接所有已配置电脑...", 3000, ToolTipIcon.Info, false);
+                Common.ShowToolTip(Loc.T("正在重新连接所有已配置电脑...", "Reconnecting to all configured PCs..."), 3000, ToolTipIcon.Info, false);
             }
             finally
             {
@@ -2552,7 +4032,7 @@ namespace MouseWithoutBorders
             if (!WinAPI.IsCurrentSessionAllowed())
             {
                 Program.StartService();
-                Common.ShowToolTip("新设置已应用到物理控制台会话！", 3000, ToolTipIcon.Warning, false);
+                Common.ShowToolTip(Loc.T("新设置已应用到物理控制台会话！", "Settings applied to the physical console session!"), 3000, ToolTipIcon.Warning, false);
             }
             else
             {
@@ -2576,15 +4056,16 @@ namespace MouseWithoutBorders
             }
 
             _buttonOK.Enabled = true;
-            Common.ShowToolTip("设置已保存并应用。", 2500, ToolTipIcon.Info, false);
+            Common.ShowToolTip(Loc.T("设置已保存并应用。", "Settings saved and applied."), 2500, ToolTipIcon.Info, false);
         }
 
         private void ButtonNewKey_Click(object sender, EventArgs e)
         {
-            string message = "确定要生成新的安全密钥吗？\r\n" +
-                "（生成后需要在其他所有电脑上重新输入此密钥以恢复连接。）";
+            string message = Loc.T(
+                "确定要生成新的安全密钥吗？\r\n（生成后需要在其他所有电脑上重新输入此密钥以恢复连接。）",
+                "Generate a new security key?\r\n(You will need to re-enter this key on all other PCs to reconnect.)");
 
-            if (MessageBox.Show(message, "桌无界", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            if (MessageBox.Show(message, Loc.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
             {
                 string key = Encryption.CreateRandomKey();
                 Setting.Values.PauseInstantSaving = true;
@@ -2604,7 +4085,7 @@ namespace MouseWithoutBorders
                 }
 
                 ButtonOK_Click(null, null);
-                Common.ShowToolTip("已生成新的安全密钥，请同步更新其他电脑上的密钥。", 10000, ToolTipIcon.Info, false);
+                Common.ShowToolTip(Loc.T("已生成新的安全密钥，请同步更新其他电脑上的密钥。", "New security key generated. Update the key on all other PCs."), 10000, ToolTipIcon.Info, false);
             }
         }
 
@@ -2660,8 +4141,10 @@ namespace MouseWithoutBorders
             if (_toggleRunAsAdmin.Checked && !Program.HasElevatedInputPrivilege())
             {
                 if (MessageBox.Show(
-                    "已开启「以管理员身份运行」。\r\n是否立即以管理员身份重新启动，使游戏、任务管理器等高权限窗口控制立即生效？",
-                    "桌无界",
+                    Loc.T(
+                        "已开启「以管理员身份运行」。\r\n是否立即以管理员身份重新启动，使游戏、任务管理器等高权限窗口控制立即生效？",
+                        "\"Run as administrator\" is now enabled.\r\nRestart as administrator now so elevated windows can be controlled immediately?"),
+                    Loc.AppName,
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question) == DialogResult.Yes)
                 {
@@ -2675,7 +4158,7 @@ namespace MouseWithoutBorders
             Setting.Values.Name2IP = _textBoxName2Ip.Text;
             Setting.Values.SaveSettings(synchronous: true);
             _name2IpDirty = false;
-            Common.ShowToolTip("计算机名 → IP 映射已保存。", 3000, ToolTipIcon.Info, false);
+            Common.ShowToolTip(Loc.T("计算机名 → IP 映射已保存。", "Hostname → IP mappings saved."), 3000, ToolTipIcon.Info, false);
         }
 
         private void ButtonCopyMiniLog_Click(object sender, EventArgs e)
@@ -2690,16 +4173,16 @@ namespace MouseWithoutBorders
             });
 
             Clipboard.SetText(miniLog);
-            Common.ShowToolTip("精简诊断日志已复制到剪贴板。", 6000, ToolTipIcon.Info, false);
+            Common.ShowToolTip(Loc.T("精简诊断日志已复制到剪贴板。", "Compact diagnostics copied to clipboard."), 6000, ToolTipIcon.Info, false);
         }
 
         private void LinkLabelReConfigure_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
-            string message = "警告：此操作将清空计算机矩阵，并重新运行首次安装配置向导。\r\n" +
-                "请在需要互联的电脑上分别打开向导：第一台或任意一台电脑都可直接输入对方局域网 IP 发起配对并确认，也可选择手动密钥配对。\r\n\r\n" +
-                "确定要继续吗？";
+            string message = Loc.T(
+                "警告：此操作将清空计算机矩阵，并重新运行首次安装配置向导。\r\n请在需要互联的电脑上分别打开向导：第一台或任意一台电脑都可直接输入对方局域网 IP 发起配对并确认，也可选择手动密钥配对。\r\n\r\n确定要继续吗？",
+                "Warning: This will clear the computer matrix and relaunch the setup wizard.\r\nOpen the wizard on both PCs to pair by LAN IP or manual key.\r\n\r\nContinue?");
 
-            if (MessageBox.Show(message, "桌无界", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            if (MessageBox.Show(message, Loc.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
             {
                 PowerToysTelemetry.Log.WriteEvent(new MouseWithoutBorders.Telemetry.MouseWithoutBordersOldUIReconfigureEvent());
                 Close();
@@ -2763,6 +4246,7 @@ namespace MouseWithoutBorders
                 UpdateKeyTextBox();
                 LoadSettingsToUI();
                 SyncThemeModeControl();
+                SyncLanguageControl();
             }
 
             _helperTimerCounter++;
@@ -2806,6 +4290,7 @@ namespace MouseWithoutBorders
                 }
             }
 
+            Dictionary<string, IPAddress> socketAddresses = null;
             SocketStuff sk = Common.Sk;
             if (sk != null)
             {
@@ -2813,11 +4298,35 @@ namespace MouseWithoutBorders
                 {
                     if (sk.TcpSockets != null)
                     {
+                        socketAddresses = new Dictionary<string, IPAddress>(StringComparer.OrdinalIgnoreCase);
                         foreach (TcpSk t in sk.TcpSockets)
                         {
                             if (t.Status == SocketStatus.InvalidKey)
                             {
                                 keyNotMatchedMachines += string.Format(CultureInfo.CurrentCulture, "[{0}]", t.MachineName);
+                            }
+
+                            if (!string.IsNullOrWhiteSpace(t.MachineName))
+                            {
+                                IPAddress peerIp = t.Address;
+                                if (peerIp == null)
+                                {
+                                    try
+                                    {
+                                        peerIp = (t.BackingSocket?.RemoteEndPoint as IPEndPoint)?.Address;
+                                    }
+                                    catch
+                                    {
+                                        // Socket may be closing concurrently.
+                                    }
+                                }
+
+                                peerIp = SocketStuff.NormalizePeerAddress(peerIp);
+                                if (peerIp != null &&
+                                    (t.Status == SocketStatus.Connected || !socketAddresses.ContainsKey(t.MachineName.Trim())))
+                                {
+                                    socketAddresses[t.MachineName.Trim()] = peerIp;
+                                }
                             }
 
                             foreach (Machine m in machines)
@@ -2845,6 +4354,8 @@ namespace MouseWithoutBorders
                 }
             }
 
+            UpdateMachineIpAddresses(socketAddresses);
+
             if (SocketStuff.InvalidKeyFound)
             {
                 if (!_showInvalidKeyMessage)
@@ -2856,7 +4367,11 @@ namespace MouseWithoutBorders
                     }
 
                     Common.ShowToolTip(
-                        "安全密钥不匹配。\r\n请确认所有电脑输入了完全相同的密钥，\r\n并且运行的是同一版本的桌无界。\r\n" + keyNotMatchedMachines + "\r\n当前版本：v" + Application.ProductVersion,
+                        Loc.F(
+                            "安全密钥不匹配。\r\n请确认所有电脑输入了完全相同的密钥，\r\n并且运行的是同一版本的桌无界。\r\n{0}\r\n当前版本：v{1}",
+                            "Security key mismatch.\r\nMake sure every PC uses the exact same key\r\nand the same version of Desk without Borders.\r\n{0}\r\nCurrent version: v{1}",
+                            keyNotMatchedMachines,
+                            Application.ProductVersion),
                         20000,
                         ToolTipIcon.Warning,
                         Setting.Values.ShowClipNetStatus);
@@ -2868,6 +4383,30 @@ namespace MouseWithoutBorders
             }
 
             UpdateConnectionSummaryUi();
+
+            if (_helperTimerCounter % 4 == 0 && _pageLogs != null && _pageLogs.Visible && _toggleLogAutoRefresh != null && _toggleLogAutoRefresh.Checked)
+            {
+                RefreshLogsIfChanged();
+            }
+
+            if (_helperTimerCounter % 2 == 0)
+            {
+                bool debugEnabled = Setting.Values.DebugMode;
+                if (_navButtons.Count > PageIndexDebug && _navButtons[PageIndexDebug].Visible != debugEnabled)
+                {
+                    UpdateDebugModeUi(debugEnabled);
+                }
+
+                if (!debugEnabled && FrmDebugOverlay.IsOverlayVisible)
+                {
+                    FrmDebugOverlay.CloseOverlay();
+                }
+
+                if (debugEnabled && _pageDebug != null && _pageDebug.Visible)
+                {
+                    RefreshDebugPage();
+                }
+            }
         }
 
         #endregion
@@ -2908,7 +4447,7 @@ namespace MouseWithoutBorders
             if (matrixOneRow)
             {
                 int cardW = Math.Clamp((hostW - (gap * 3) - S(8)) / 4, S(122), S(168));
-                int cardH = Math.Clamp(Math.Min(hostH - S(16), (int)(cardW * 0.88)), S(112), S(156));
+                int cardH = Math.Clamp(Math.Min(hostH - S(16), (int)(cardW * 0.94)), S(118), S(162));
                 int totalW = (cardW * 4) + (gap * 3);
                 int startLeft = Math.Max(0, (hostW - totalW) / 2);
                 int startTop = Math.Max(S(6), (hostH - cardH) / 2);
@@ -2923,7 +4462,7 @@ namespace MouseWithoutBorders
             else
             {
                 int cardW = Math.Clamp((hostW - gap - S(16)) / 2, S(136), S(186));
-                int cardH = Math.Clamp((hostH - gap - S(16)) / 2, S(98), S(136));
+                int cardH = Math.Clamp((hostH - gap - S(16)) / 2, S(104), S(142));
                 int totalW = (cardW * 2) + gap;
                 int totalH = (cardH * 2) + gap;
                 int startLeft = Math.Max(0, (hostW - totalW) / 2);

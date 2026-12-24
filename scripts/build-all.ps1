@@ -91,6 +91,7 @@ foreach ($flavor in $flavors) {
     Copy-Item (Join-Path $repoRoot "THIRD_PARTY_NOTICES.md") -Destination $outDir -Force
     Copy-Item (Join-Path $repoRoot "UPSTREAM_COMMIT.txt") -Destination $outDir -Force
     Copy-Item (Join-Path $repoRoot "README.md") -Destination $outDir -Force
+    Copy-Item (Join-Path $repoRoot "README.en.md") -Destination $outDir -Force
     Copy-Item (Join-Path $repoRoot "scripts\install-service.ps1") -Destination $outDir -Force
     Copy-Item (Join-Path $repoRoot "scripts\uninstall.ps1") -Destination $outDir -Force
 

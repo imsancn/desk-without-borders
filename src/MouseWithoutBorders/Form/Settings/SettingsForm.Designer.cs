@@ -18,6 +18,9 @@ namespace MouseWithoutBorders
             if (disposing)
             {
                 ThemeManager.ThemeChanged -= OnThemeChanged;
+                MouseWithoutBorders.Localization.LanguageManager.LanguageChanged -= OnLanguageChanged;
+                _toast?.Dispose();
+                _toast = null;
             }
 
             if (disposing && (components != null))
@@ -45,7 +48,6 @@ namespace MouseWithoutBorders
             this.components = new System.ComponentModel.Container();
             this._header = new WizardHeader();
             this.contentPanel = new System.Windows.Forms.Panel();
-            this.toolTipManual = new System.Windows.Forms.ToolTip(this.components);
             this.SuspendLayout();
             //
             // _header
@@ -61,10 +63,6 @@ namespace MouseWithoutBorders
             this.contentPanel.Dock = System.Windows.Forms.DockStyle.Fill;
             this.contentPanel.Name = "contentPanel";
             this.contentPanel.TabIndex = 0;
-            //
-            // toolTipManual
-            //
-            this.toolTipManual.ToolTipTitle = "桌无界";
             //
             // SettingsForm
             //
@@ -82,7 +80,7 @@ namespace MouseWithoutBorders
             this.MinimizeBox = true;
             this.Name = "SettingsForm";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "桌无界 - 快速配对向导";
+            this.Text = "DWB - Quick Pairing Wizard";
             this.TopMost = true;
             this.ResumeLayout(false);
         }
@@ -91,7 +89,6 @@ namespace MouseWithoutBorders
 
         private WizardHeader _header;
         private System.Windows.Forms.Panel contentPanel;
-        private System.Windows.Forms.ToolTip toolTipManual;
         private System.Drawing.Icon _appIcon;
     }
 }

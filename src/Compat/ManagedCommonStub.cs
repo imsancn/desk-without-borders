@@ -34,6 +34,19 @@ namespace ManagedCommon
         private const long MaxLogFileBytes = 5 * 1024 * 1024;
         private const int MaxLogFiles = 5;
 
+        public static string LogDirectory
+        {
+            get
+            {
+                if (!_initialized)
+                {
+                    InitializeLogger("\\DWB\\Logs");
+                }
+
+                return _logDirectory;
+            }
+        }
+
         public static void InitializeLogger(string logSubPath, bool isNew = false)
         {
             _ = isNew;

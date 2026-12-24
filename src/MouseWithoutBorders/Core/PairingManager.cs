@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 using MouseWithoutBorders.Class;
+using MouseWithoutBorders.Localization;
 
 namespace MouseWithoutBorders.Core;
 
@@ -89,7 +90,7 @@ internal static class PairingManager
         normalizedHost = (input ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(normalizedHost))
         {
-            error = "请输入对方电脑的局域网 IP 地址或电脑名称。";
+            error = Loc.T("请输入对方电脑的局域网 IP 地址或电脑名称。", "Please enter the peer computer's LAN IP address or name.");
             return false;
         }
 
@@ -97,7 +98,7 @@ internal static class PairingManager
         if (normalizedHost.Equals(localName, StringComparison.OrdinalIgnoreCase) ||
             normalizedHost.Equals("localhost", StringComparison.OrdinalIgnoreCase))
         {
-            error = "不能输入本机名称或 localhost，请输入另一台电脑的 IP 地址。";
+            error = Loc.T("不能输入本机名称或 localhost，请输入另一台电脑的 IP 地址。", "Cannot use this PC's name or localhost. Enter another computer's IP address.");
             return false;
         }
 
@@ -105,7 +106,7 @@ internal static class PairingManager
         {
             if (SocketStuff.IsLocalAddress(parsedIp))
             {
-                error = "不能输入本机 IP 地址，请输入另一台电脑的局域网 IP。";
+                error = Loc.T("不能输入本机 IP 地址，请输入另一台电脑的局域网 IP。", "Cannot use this PC's IP address. Enter another computer's LAN IP.");
                 return false;
             }
         }
@@ -126,7 +127,7 @@ internal static class PairingManager
                     await PairingProtocol.SendImmediateRejectAsync(
                         socket,
                         "Unavailable",
-                        "对方当前处于锁屏或不可用桌面，请在登录后重试。",
+                        Loc.T("对方当前处于锁屏或不可用桌面，请在登录后重试。", "The peer is locked or on an unavailable desktop. Sign in and try again."),
                         lifetime).ConfigureAwait(false);
                     return;
                 }
@@ -136,7 +137,7 @@ internal static class PairingManager
                     await PairingProtocol.SendImmediateRejectAsync(
                         socket,
                         "Busy",
-                        "对方正在处理另一条配对请求，请稍后再试。",
+                        Loc.T("对方正在处理另一条配对请求，请稍后再试。", "The peer is handling another pairing request. Please try again shortly."),
                         lifetime).ConfigureAwait(false);
                     return;
                 }
@@ -199,7 +200,7 @@ internal static class PairingManager
         }
         else
         {
-            onStatus?.Invoke($"正在解析「{normalizedHost}」的地址...");
+            onStatus?.Invoke(Loc.F("正在解析「{0}」的地址...", "Resolving address for \"{0}\"...", normalizedHost));
             try
             {
                 using var dnsCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -215,7 +216,7 @@ internal static class PairingManager
                     return new PairingResult
                     {
                         Outcome = PairingOutcome.ConnectionFailed,
-                        ErrorMessage = $"无法解析「{normalizedHost}」的 IP 地址，请直接填写对方局域网 IP。",
+                        ErrorMessage = Loc.F("无法解析「{0}」的 IP 地址，请直接填写对方局域网 IP。", "Unable to resolve IP address for \"{0}\". Enter its LAN IP directly.", normalizedHost),
                     };
                 }
 
@@ -224,7 +225,7 @@ internal static class PairingManager
                     return new PairingResult
                     {
                         Outcome = PairingOutcome.SameMachineName,
-                        ErrorMessage = "目标地址指向本机，请输入另一台电脑的局域网 IP。",
+                        ErrorMessage = Loc.T("目标地址指向本机，请输入另一台电脑的局域网 IP。", "Target address resolves to this PC. Enter another computer's LAN IP."),
                     };
                 }
             }
@@ -233,7 +234,7 @@ internal static class PairingManager
                 return new PairingResult
                 {
                     Outcome = PairingOutcome.Canceled,
-                    ErrorMessage = "已取消配对请求。",
+                    ErrorMessage = Loc.T("已取消配对请求。", "Pairing request canceled."),
                 };
             }
             catch (Exception ex) when (ex is SocketException or OperationCanceledException)
@@ -241,13 +242,13 @@ internal static class PairingManager
                 return new PairingResult
                 {
                     Outcome = PairingOutcome.ConnectionFailed,
-                    ErrorMessage = $"无法解析「{normalizedHost}」，请确认电脑名正确或直接输入局域网 IP。",
+                    ErrorMessage = Loc.F("无法解析「{0}」，请确认电脑名正确或直接输入局域网 IP。", "Unable to resolve \"{0}\". Verify the computer name or enter its LAN IP directly.", normalizedHost),
                 };
             }
         }
 
         int port = Setting.Values.TcpPort + 1;
-        onStatus?.Invoke($"正在连接 {resolvedIp}:{port}...");
+        onStatus?.Invoke(Loc.F("正在连接 {0}:{1}...", "Connecting to {0}:{1}...", resolvedIp, port));
 
         using var tcpClient = new TcpClient(AddressFamily.InterNetworkV6);
         tcpClient.Client.DualMode = true;
@@ -263,7 +264,7 @@ internal static class PairingManager
             return new PairingResult
             {
                 Outcome = PairingOutcome.Canceled,
-                ErrorMessage = "已取消配对请求。",
+                ErrorMessage = Loc.T("已取消配对请求。", "Pairing request canceled."),
             };
         }
         catch (OperationCanceledException)
@@ -271,7 +272,12 @@ internal static class PairingManager
             return new PairingResult
             {
                 Outcome = PairingOutcome.ConnectionFailed,
-                ErrorMessage = $"连接 {resolvedIp}:{port} 超时。请确认对方已启动桌无界、两台电脑处于同一局域网，且防火墙已放行端口 {port - 1}-{port}。",
+                ErrorMessage = Loc.F(
+                    "连接 {0}:{1} 超时。请确认对方已启动桌无界、两台电脑处于同一局域网，且防火墙已放行端口 {2}-{1}。",
+                    "Timed out connecting to {0}:{1}. Make sure DWB is running on the peer, both PCs are on the same LAN, and firewall ports {2}-{1} are allowed.",
+                    resolvedIp,
+                    port,
+                    port - 1),
             };
         }
         catch (SocketException ex)
@@ -279,11 +285,17 @@ internal static class PairingManager
             return new PairingResult
             {
                 Outcome = PairingOutcome.ConnectionFailed,
-                ErrorMessage = $"无法连接到 {resolvedIp}:{port}（{ex.SocketErrorCode}）。请确认对方已启动桌无界，且防火墙已放行端口 {port - 1}-{port}。",
+                ErrorMessage = Loc.F(
+                    "无法连接到 {0}:{1}（{2}）。请确认对方已启动桌无界，且防火墙已放行端口 {3}-{1}。",
+                    "Unable to connect to {0}:{1} ({2}). Make sure DWB is running on the peer and firewall ports {3}-{1} are allowed.",
+                    resolvedIp,
+                    port,
+                    ex.SocketErrorCode,
+                    port - 1),
             };
         }
 
-        onStatus?.Invoke("已建立安全通道，正在交换配对验证码...");
+        onStatus?.Invoke(Loc.T("已建立安全通道，正在交换配对验证码...", "Secure channel established. Exchanging verification code..."));
         var localInfo = BuildLocalEndpointInfo();
         using var stream = new NetworkStream(tcpClient.Client, ownsSocket: false);
 
@@ -386,7 +398,12 @@ internal static class PairingManager
                     Common.MatrixForm.RefreshFromSettings();
                 }
 
-                Common.ShowToolTip($"已与电脑「{peerName}」完成配对！", 5000, ToolTipIcon.Info, showBalloonTip: true, forceEvenIfHidingOldUI: true);
+                Common.ShowToolTip(
+                    Loc.F("已与电脑「{0}」完成配对！", "Paired with \"{0}\"!", peerName),
+                    5000,
+                    ToolTipIcon.Info,
+                    showBalloonTip: true,
+                    forceEvenIfHidingOldUI: true);
             },
             blocking: false);
     }

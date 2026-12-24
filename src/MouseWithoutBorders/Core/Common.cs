@@ -17,6 +17,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 using Microsoft.PowerToys.Settings.UI.Library;
@@ -123,11 +124,6 @@ internal static class Common
 
     internal static Process CurrentProcess { get; set; }
 
-    internal static bool HotkeyMatched(int vkCode, bool winDown, bool ctrlDown, bool altDown, bool shiftDown, HotkeySettings hotkey)
-    {
-        return !hotkey.IsEmpty() && (vkCode == hotkey.Code) && (!hotkey.Win || winDown) && (!hotkey.Alt || altDown) && (!hotkey.Shift || shiftDown) && (!hotkey.Ctrl || ctrlDown);
-    }
-
     internal static string BinaryName
     {
         get => Common.binaryName;
@@ -223,7 +219,11 @@ internal static class Common
         set => Common.hook = value;
     }
 
-    internal static SocketStuff Sk { get; set; }
+    internal static volatile SocketStuff Sk;
+
+    private static long controlGeneration;
+
+    internal static long ControlGeneration => Interlocked.Read(ref controlGeneration);
 
     internal static FrmScreen MainForm { get; set; }
 
@@ -241,8 +241,13 @@ internal static class Common
 
         set
         {
-            MachineStuff.desMachineID = value;
-            MachineStuff.DesMachineName = MachineStuff.NameFromID(MachineStuff.desMachineID);
+            if (MachineStuff.desMachineID != value)
+            {
+                Interlocked.Increment(ref controlGeneration);
+                MachineStuff.desMachineID = value;
+            }
+
+            MachineStuff.DesMachineName = MachineStuff.NameFromID(value);
         }
     }
 
@@ -818,267 +823,167 @@ internal static class Common
         return topMostMessageForm != null;
     }
 
-    private static bool TestSend(SocketStuff owner, TcpSk t)
-    {
-        ID remoteMachineID;
+    internal static bool HasConnectedSocketTo(ID remoteMachineID) =>
+        remoteMachineID == MachineID || Sk?.FindRoute(remoteMachineID) != null;
 
-        if (t.Status == SocketStatus.Connected)
-        {
-            try
-            {
-                DATA package = new();
-                package.Type = PackageType.Hi;
-                package.Des = remoteMachineID = (ID)t.MachineId;
-                package.MachineName = MachineName;
-
-                _ = owner.TcpSend(t, package);
-                t.MessageStream.Flush();
-
-                return true;
-            }
-            catch (ExpectedSocketException)
-            {
-                t.Retire(); // To be removed at CloseAnUnusedSocket()
-            }
-            catch (ObjectDisposedException)
-            {
-                // A concurrent receive failure can retire it between send and flush.
-                t.Retire();
-            }
-        }
-
-        t.Status = SocketStatus.SendError;
-        return false;
-    }
-
+    // This positive write check is used by the bulk clipboard handshake, never
+    // by edge detection or the machine pool. A probe also obeys clipboard order.
     internal static bool IsConnectedTo(ID remoteMachineID, SocketStuff owner = null)
     {
-        bool updateClientSockets = false;
-
         if (remoteMachineID == MachineID)
         {
             return true;
         }
 
         SocketStuff sk = owner ?? Sk;
-
-        if (sk != null)
+        TcpSk route = sk?.FindRoute(remoteMachineID);
+        if (route == null)
         {
-            lock (sk.TcpSocketsLock)
-            {
-                if (sk.TcpSockets != null)
-                {
-                    foreach (TcpSk t in sk.TcpSockets)
-                    {
-                        if (t.Status == SocketStatus.Connected && (uint)remoteMachineID == t.MachineId)
-                        {
-                            if (TestSend(sk, t))
-                            {
-                                return true;
-                            }
-                            else
-                            {
-                                updateClientSockets = true;
-                            }
-                        }
-                    }
-                }
-            }
+            return false;
         }
 
-        if (updateClientSockets && ReferenceEquals(sk, Sk))
-        {
-            MachineStuff.UpdateClientSockets(nameof(IsConnectedTo));
-        }
-
-        return false;
+        var probe = new MessagePacket { Type = PackageType.Hi, Src = MachineID, Des = remoteMachineID };
+        Task<bool> sent = route.Sender.FenceAsync(probe);
+        return sent.Wait(SocketStuff.CONNECT_TIMEOUT) && sent.Result &&
+            !sk.ConnectionLifetime.IsCancellationRequested && ReferenceEquals(route, sk.FindRoute(remoteMachineID));
     }
-
-#if DEBUG
-    private static long minSendTime = long.MaxValue;
-    private static long avgSendTime;
-    private static long maxSendTime;
-    private static long totalSendCount;
-    private static long totalSendTime;
-#endif
 
     internal static void SkSend(DATA data, uint? exceptDes, SocketStuff owner = null)
     {
-        bool connected = false;
+        SendMessage(data.Packet, MoveKind.Absolute, exceptDes, owner);
+    }
 
+    internal static bool SendMessage(MessagePacket packet, MoveKind mode = MoveKind.Absolute, uint? exceptDes = null, SocketStuff owner = null)
+    {
         SocketStuff sk = owner ?? Sk;
-
-        if (sk != null)
-        {
-#if DEBUG
-            long startStop = DateTime.Now.Ticks;
-            totalSendCount++;
-#endif
-
-            try
-            {
-                data.Id = Interlocked.Increment(ref Package.PackageID);
-
-                bool updateClientSockets = false;
-
-                lock (sk.TcpSocketsLock)
-                {
-                    if (sk.ConnectionLifetime.IsCancellationRequested)
-                    {
-                        return;
-                    }
-
-                    foreach (TcpSk t in sk.TcpSockets)
-                    {
-                        if (t != null && t.BackingSocket != null && t.Status == SocketStatus.Connected)
-                        {
-                            if (t.MachineId == (uint)data.Des || (data.Des == ID.ALL && t.MachineId != exceptDes && MachineStuff.InMachineMatrix(t.MachineName)))
-                            {
-                                try
-                                {
-                                    sk.TcpSend(t, data);
-
-                                    if (data.Des != ID.ALL)
-                                    {
-                                        connected = true;
-                                    }
-                                }
-                                catch (ExpectedSocketException)
-                                {
-                                    t.Retire(); // To be removed at CloseAnUnusedSocket()
-                                    updateClientSockets = true;
-                                }
-                                catch (Exception e)
-                                {
-                                    Logger.Log(e);
-                                    t.Retire(); // To be removed at CloseAnUnusedSocket()
-                                    updateClientSockets = true;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (sk.ConnectionLifetime.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                if (!connected && data.Des != ID.ALL)
-                {
-                    Logger.LogDebug("********** No active connection found for the remote machine! **********" + data.Des.ToString());
-
-                    if (data.Des == ID.NONE || MachineStuff.RemoveDeadMachines(data.Des))
-                    {
-                        // SwitchToMachine(MachineName.Trim());
-                        MachineStuff.NewDesMachineID = DesMachineID = MachineID;
-                        MachineStuff.SwitchLocation.X = Event.XY_BY_PIXEL + Event.myLastX;
-                        MachineStuff.SwitchLocation.Y = Event.XY_BY_PIXEL + Event.myLastY;
-                        MachineStuff.SwitchLocation.ResetCount();
-                        EvSwitch.Set();
-                    }
-                }
-
-                if (updateClientSockets)
-                {
-                    MachineStuff.UpdateClientSockets("SkSend");
-                }
-            }
-            catch (Exception e)
-            {
-                Logger.Log(e);
-            }
-
-#if DEBUG
-            startStop = DateTime.Now.Ticks - startStop;
-            totalSendTime += startStop;
-            if (startStop < minSendTime)
-            {
-                minSendTime = startStop;
-            }
-
-            if (startStop > maxSendTime)
-            {
-                maxSendTime = startStop;
-            }
-
-            avgSendTime = totalSendTime / totalSendCount;
-#endif
-        }
-        else
+        if (sk == null || sk.ConnectionLifetime.IsCancellationRequested)
         {
             Package.PackageSent.Nil++;
+            return false;
         }
+
+        long generation = ControlGeneration;
+        bool input = packet.Type is PackageType.Mouse or PackageType.Keyboard;
+        bool broadcast = packet.Des == ID.ALL;
+        var machines = broadcast ? Setting.Values.Input.Machines : null;
+        packet.Id = Interlocked.Increment(ref Package.PackageID);
+        if (packet.Src == ID.NONE)
+        {
+            packet.Src = MachineID;
+        }
+
+        bool sent = false;
+        foreach (TcpSk route in sk.Routes)
+        {
+            if (!route.Available || (broadcast
+                ? route.MachineId == exceptDes || !machines.Contains(route.MachineName.Trim())
+                : route.MachineId != (uint)packet.Des))
+            {
+                continue;
+            }
+
+            if (input && !route.Peer.CanSendInput(generation))
+            {
+                continue;
+            }
+
+            if (route.Sender.Enqueue(packet, generation, mode))
+            {
+                if (input)
+                {
+                    route.Peer.MarkInput();
+                }
+
+                sent = true;
+            }
+        }
+
+        if (!sent && !broadcast && input)
+        {
+            RequestControlRecovery(sk, packet.Des, generation);
+        }
+
+        return sent;
+    }
+
+    internal static void RequestControlRecovery(SocketStuff owner, ID target, long generation)
+    {
+        if (target is ID.ALL or ID.NONE || target != DesMachineID || generation != ControlGeneration)
+        {
+            return;
+        }
+
+        // This can be called during table publication. Do not run the switch
+        // synchronously, even if the caller happens to be on the input thread.
+        ThreadPool.UnsafeQueueUserWorkItem(static state =>
+            DoSomethingInTheInputCallbackThread(() =>
+            {
+                if (ReferenceEquals(Sk, state.owner) && !state.owner.ConnectionLifetime.IsCancellationRequested &&
+                    DesMachineID == state.target && ControlGeneration == state.generation)
+                {
+                    MachineStuff.NewDesMachineID = DesMachineID = MachineID;
+                    MachineStuff.SwitchLocation.X = Event.XY_BY_PIXEL + Event.myLastX;
+                    MachineStuff.SwitchLocation.Y = Event.XY_BY_PIXEL + Event.myLastY;
+                    MachineStuff.SwitchLocation.ResetCount();
+                    EvSwitch.Set();
+                }
+            }, blocking: false), (owner, target, generation), preferLocal: false);
+    }
+
+    internal static Task FlushMessageWritersAsync()
+    {
+        var pending = new List<Task<bool>>();
+        if (Sk is { } sk)
+        {
+            foreach (TcpSk route in sk.Routes)
+            {
+                if (route.Available)
+                {
+                    pending.Add(route.Sender.FenceAsync());
+                }
+            }
+        }
+
+        return Task.WhenAll(pending);
     }
 
     internal static void CloseAnUnusedSocket()
     {
-        SocketStuff sk = Common.Sk;
-
-        if (sk != null)
+        SocketStuff sk = Sk;
+        if (sk == null)
         {
-            lock (sk.TcpSocketsLock)
+            return;
+        }
+
+        TcpSk unused;
+        lock (sk.TcpSocketsLock)
+        {
+            unused = sk.TcpSockets?.FirstOrDefault(t =>
+                (t.Status != SocketStatus.Connected && t.BirthTime < GetTick() - SocketStuff.CONNECT_TIMEOUT) ||
+                (t.IsRetired && t.Status != SocketStatus.InvalidKey) || t.BackingSocket == null);
+            if (unused != null)
             {
-                if (sk.TcpSockets != null)
-                {
-                    TcpSk tobeRemoved = null;
-
-                    foreach (TcpSk t in sk.TcpSockets)
-                    {
-                        if ((t.Status != SocketStatus.Connected && t.BirthTime < GetTick() - SocketStuff.CONNECT_TIMEOUT) ||
-                            (t.IsRetired && t.Status != SocketStatus.InvalidKey) || t.BackingSocket == null)
-                        {
-                            Logger.LogDebug("CloseAnUnusedSocket: " + Logger.MaskName(t.MachineName) + ":" + t.MachineId + "|" + t.Status.ToString());
-                            tobeRemoved = t;
-
-                            if (t.BackingSocket != null)
-                            {
-                                try
-                                {
-                                    t.BackingSocket.Close();
-                                }
-                                catch (Exception e)
-                                {
-                                    Logger.Log(e);
-                                }
-                            }
-
-                            break; // Each time we try to remove one socket only.
-                        }
-                    }
-
-                    if (tobeRemoved != null)
-                    {
-                        _ = sk.TcpSockets.Remove(tobeRemoved);
-                    }
-                }
+                sk.TcpSockets.Remove(unused);
+                sk.PublishRoutes();
             }
         }
+
+        unused?.Retire();
     }
 
     internal static bool AtLeastOneSocketConnected()
     {
-        SocketStuff sk = Common.Sk;
-
-        if (sk != null)
+        if (Sk is { } sk)
         {
-            lock (sk.TcpSocketsLock)
+            foreach (TcpSk route in sk.Routes)
             {
-                if (sk.TcpSockets != null)
+                if (route.Available)
                 {
-                    foreach (TcpSk t in sk.TcpSockets)
-                    {
-                        if (t.Status == SocketStatus.Connected)
-                        {
-                            Logger.LogDebug("AtLeastOneSocketConnected returning true: " + Logger.MaskName(t.MachineName));
-                            return true;
-                        }
-                    }
+                    return true;
                 }
             }
         }
 
-        Logger.LogDebug("AtLeastOneSocketConnected returning false.");
         return false;
     }
 
@@ -1191,30 +1096,17 @@ internal static class Common
 
     internal static bool AtLeastOneSocketEstablished()
     {
-        SocketStuff sk = Common.Sk;
-
-        if (sk != null)
+        if (Sk is { } sk)
         {
-            lock (sk.TcpSocketsLock)
+            foreach (TcpSk route in sk.Routes)
             {
-                if (sk.TcpSockets != null)
+                if (IsConnectedTo((ID)route.MachineId, sk))
                 {
-                    foreach (TcpSk t in sk.TcpSockets)
-                    {
-                        if (t.Status == SocketStatus.Connected && t.BackingSocket != null && t.BackingSocket.Connected)
-                        {
-                            if (TestSend(sk, t))
-                            {
-                                Logger.LogDebug($"{nameof(AtLeastOneSocketEstablished)} returning true: {Logger.MaskName(t.MachineName)}");
-                                return true;
-                            }
-                        }
-                    }
+                    return true;
                 }
             }
         }
 
-        Logger.LogDebug($"{nameof(AtLeastOneSocketEstablished)} returning false.");
         return false;
     }
 
@@ -1777,10 +1669,8 @@ internal static class Common
 
         var name = new string(nameBuffer, 0, (int)maxPath);
 
-        var excludedApps = Setting.Values.EasyMouseFullscreenSwitchBlockExcludedApps;
-
-        return excludedApps.Contains(Path.GetFileNameWithoutExtension(name), StringComparer.OrdinalIgnoreCase)
-            || excludedApps.Contains(Path.GetFileName(name), StringComparer.OrdinalIgnoreCase);
+        var excludedApps = Setting.Values.Input.ExcludedApps;
+        return excludedApps.Contains(Path.GetFileNameWithoutExtension(name)) || excludedApps.Contains(Path.GetFileName(name));
     }
 
     private static bool IsEasyMouseBlockedByFullscreenWindow()

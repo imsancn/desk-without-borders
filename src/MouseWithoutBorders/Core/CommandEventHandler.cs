@@ -6,6 +6,7 @@ using System;
 using System.Threading;
 
 using MouseWithoutBorders.Class;
+using MouseWithoutBorders.Localization;
 using PowerToys.Interop;
 
 namespace MouseWithoutBorders.Core
@@ -92,7 +93,12 @@ namespace MouseWithoutBorders.Core
             {
                 Setting.Values.EasyMouse = (int)(easyMouseOption == EasyMouseOption.Disable ? EasyMouseOption.Enable : EasyMouseOption.Disable);
 
-                Common.ShowToolTip($"轻松鼠标已切换为 [{(EasyMouseOption)Setting.Values.EasyMouse switch { EasyMouseOption.Enable => "启用", EasyMouseOption.Disable => "禁用", EasyMouseOption.Ctrl => "按住 Ctrl", EasyMouseOption.Shift => "按住 Shift", _ => "启用" }}]。", 3000);
+                Common.ShowToolTip(
+                    Loc.F(
+                        "轻松鼠标已切换为 [{0}]。",
+                        "Easy Mouse toggled to [{0}].",
+                        Loc.EasyMouseOptionName((EasyMouseOption)Setting.Values.EasyMouse)),
+                    3000);
 
                 Logger.Log($"Easy Mouse toggled to {(EasyMouseOption)Setting.Values.EasyMouse} via command event.");
             }
@@ -104,7 +110,7 @@ namespace MouseWithoutBorders.Core
         /// </summary>
         public static void Reconnect()
         {
-            Common.ShowToolTip("正在重新连接...", 2000);
+            Common.ShowToolTip(Loc.T("正在重新连接...", "Reconnecting..."), 2000);
             Common.LastReconnectByHotKeyTime = Common.GetTick();
             InitAndCleanup.PleaseReopenSocket = InitAndCleanup.REOPEN_WHEN_HOTKEY;
 

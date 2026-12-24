@@ -184,6 +184,7 @@ internal static class InitAndCleanup
         try
         {
             Common.SendByeBye();
+            _ = Common.FlushMessageWritersAsync().Wait(250);
 
             // UnhookClipboard();
             AskHelperThreadsToExit(500);

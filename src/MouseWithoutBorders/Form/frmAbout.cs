@@ -21,6 +21,7 @@ using System.Windows.Forms;
 
 using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
@@ -33,14 +34,28 @@ namespace MouseWithoutBorders
         internal FrmAbout()
         {
             InitializeComponent();
-            Text = "关于 桌无界";
-            labelProductName.Text = "桌无界 (Desk without Borders)";
-            labelVersion.Text = string.Format(CultureInfo.CurrentCulture, "版本 v{0}", Application.ProductVersion);
-            labelAuthor.Text = "作者 / 维护者：imsancn";
-            labelCopyright.Text = "基于 Microsoft PowerToys Mouse without Borders 独立演进 (GPL-3.0 开源协议)";
-            labelCompanyName.Text = "原作者: Truong Do (Đỗ Đức Trường) | 桌无界维护: imsancn";
+            ApplyLanguage();
+            InitializeFluentStyle();
+        }
 
-            textBoxContributors.Text = "* 桌无界 (Desk without Borders / DWB) 作者 / 维护者: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n";
+        private void ApplyLanguage()
+        {
+            Text = Loc.T("关于 桌无界", "About Desk without Borders");
+            labelProductName.Text = Loc.AppFullTitle;
+            labelVersion.Text = Loc.F("版本 v{0}", "Version v{0}", Application.ProductVersion);
+            labelAuthor.Text = Loc.T("作者 / 维护者：imsancn", "Author / Maintainer: imsancn");
+            labelContributorsTitle.Text = Loc.T("贡献者与说明", "Contributors & Notes");
+            labelCopyright.Text = Loc.T(
+                "基于 Microsoft PowerToys Mouse without Borders 独立演进 (GPL-3.0 开源协议)",
+                "Independently evolved from Microsoft PowerToys Mouse without Borders (GPL-3.0)");
+            labelCompanyName.Text = Loc.T(
+                "原作者: Truong Do (Đỗ Đức Trường) | 桌无界维护: imsancn",
+                "Original author: Truong Do (Đỗ Đức Trường) | DWB maintainer: imsancn");
+            okButton.Text = Loc.T("确定", "OK");
+
+            textBoxContributors.Text = Loc.T(
+                "* 桌无界 (Desk without Borders / DWB) 作者 / 维护者: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n",
+                "* Desk without Borders (DWB) Author / Maintainer: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n");
             textBoxContributors.Text += "* Microsoft Garage: Quinn Hawkins, Michael Low, Joe Coplen, Nino Yuniardi, Gwyneth Marshall, David Andrews, Karen Luecking";
             textBoxContributors.Text += "\r\n* Peter Hauge\t\t- Visual Studio";
             textBoxContributors.Text += "\r\n* Bruce Dawson\t\t- Windows Fundamentals";
@@ -71,9 +86,32 @@ namespace MouseWithoutBorders
             textBoxContributors.Text += "\r\n* Loren Ponten\t\t- Surface Hub";
             textBoxContributors.Text += "\r\n* Paul Schmitt\t\t- WWL";
 
-            textBoxContributors.Text += "\r\n\r\n* 感谢微软开源社区与所有用户！\r\n* 协议说明：使用最新 AES-GCM 加密认证协议，与旧版 Garage 2.2.1.327 不互通。";
+            textBoxContributors.Text += Loc.T(
+                "\r\n\r\n* 感谢微软开源社区与所有用户！\r\n* 协议说明：使用最新 AES-GCM 加密认证协议，与旧版 Garage 2.2.1.327 不互通。",
+                "\r\n\r\n* Thanks to the Microsoft open-source community and all users!\r\n* Protocol note: Uses modern AES-GCM authenticated encryption and is not compatible with legacy Garage 2.2.1.327.");
+        }
 
-            InitializeFluentStyle();
+        private void LanguageManager_LanguageChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new System.Windows.Forms.MethodInvoker(ApplyLanguage));
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
+                return;
+            }
+
+            ApplyLanguage();
         }
 
         private Font Own(Font font)
@@ -109,6 +147,7 @@ namespace MouseWithoutBorders
             ApplyThemeColors();
             ThemeManager.ApplyThemeRecursive(this);
             ThemeManager.ThemeChanged += ThemeManager_ThemeChanged;
+            LanguageManager.LanguageChanged += LanguageManager_LanguageChanged;
         }
 
         private void ApplyThemeColors()
@@ -165,6 +204,7 @@ namespace MouseWithoutBorders
         private void DisposeFluentResources()
         {
             ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
+            LanguageManager.LanguageChanged -= LanguageManager_LanguageChanged;
 
             // Fonts / icon are released once the controls using them are gone (see base.Dispose ordering in Designer).
             _ownedIcon?.Dispose();

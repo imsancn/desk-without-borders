@@ -20,6 +20,7 @@ using System.Windows.Forms;
 
 using Microsoft.PowerToys.Settings.UI.Library;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 
 [module: SuppressMessage("Microsoft.Design", "CA1031:DoNotCatchGeneralExceptionTypes", Scope = "member", Target = "MouseWithoutBorders.InputHook.#MouseHookProc(System.Int32,System.Int32,System.IntPtr)", Justification = "Dotnet port with style preservation")]
 [module: SuppressMessage("Microsoft.Maintainability", "CA1502:AvoidExcessiveComplexity", Scope = "member", Target = "MouseWithoutBorders.InputHook.#ProcessKeyEx(System.Int32,System.Int32)", Justification = "Dotnet port with style preservation")]
@@ -148,8 +149,8 @@ namespace MouseWithoutBorders.Class
                 if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
                 {
                     _ = MessageBox.Show(
-                        "安装键盘/鼠标钩子失败！",
-                        "桌无界",
+                        Loc.T("安装键盘/鼠标钩子失败！", "Failed to install keyboard/mouse hook!"),
+                        Loc.AppName,
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error);
                 }
@@ -264,6 +265,8 @@ namespace MouseWithoutBorders.Class
             DragDrop.DragDropStep09(WM.WM_MOUSEMOVE);
         }
 
+        internal bool IsUsingHookDeltaFallback => usingHookDeltaFallback;
+
         internal void ProcessRawMouseMove(int dx, int dy)
         {
             pendingHookMoves = 0;
@@ -274,20 +277,32 @@ namespace MouseWithoutBorders.Class
                 return;
             }
 
-            Event.InputEventCount++;
-            Event.RealInputEventCount++;
+            bool trackPerf = PerformanceDiagnostics.Enabled;
+            long perfStart = trackPerf ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            try
+            {
+                Event.InputEventCount++;
+                Event.RealInputEventCount++;
 
-            if (ConsumeSwitchLocationIfNeeded())
-            {
-                hookCallbackMouseData.dwFlags = WM.WM_MOUSEMOVE;
-                hookCallbackMouseData.WheelDelta = 0;
-                MouseEvent(hookCallbackMouseData, 0, 0);
-                DragDrop.DragDropStep01(WM.WM_MOUSEMOVE);
-                DragDrop.DragDropStep09(WM.WM_MOUSEMOVE);
+                if (ConsumeSwitchLocationIfNeeded())
+                {
+                    hookCallbackMouseData.dwFlags = WM.WM_MOUSEMOVE;
+                    hookCallbackMouseData.WheelDelta = 0;
+                    MouseEvent(hookCallbackMouseData, 0, 0);
+                    DragDrop.DragDropStep01(WM.WM_MOUSEMOVE);
+                    DragDrop.DragDropStep09(WM.WM_MOUSEMOVE);
+                }
+                else
+                {
+                    DispatchRemoteMouseMove(dx, dy);
+                }
             }
-            else
+            finally
             {
-                DispatchRemoteMouseMove(dx, dy);
+                if (trackPerf)
+                {
+                    PerformanceDiagnostics.RecordHookCallback(System.Diagnostics.Stopwatch.GetTimestamp() - perfStart);
+                }
             }
         }
 
@@ -559,15 +574,7 @@ namespace MouseWithoutBorders.Class
 
         private static long lastHotKeyLockMachine;
 
-        private void ResetModifiersState(HotkeySettings matchingHotkey)
-        {
-            CtrlDown = CtrlDown && matchingHotkey.Ctrl;
-            altDown = altDown && matchingHotkey.Alt;
-            shiftDown = shiftDown && matchingHotkey.Shift;
-            winDown = winDown && matchingHotkey.Win;
-        }
-
-        private List<short> GetVkCodesList(HotkeySettings hotkey)
+        private static List<short> GetVkCodesList(InputShortcut hotkey)
         {
             var list = new List<short>();
             if (hotkey.Alt)
@@ -600,13 +607,14 @@ namespace MouseWithoutBorders.Class
 
         private bool ProcessHotKeys(int vkCode, KEYBDDATA hookCallbackKeybdData)
         {
-            if (Common.HotkeyMatched(vkCode, winDown, CtrlDown, altDown, shiftDown, Setting.Values.HotKeySwitch2AllPC))
+            InputSettings input = Setting.Values.Input;
+            if (input.HotKeySwitch2AllPC.Matches(vkCode, winDown, CtrlDown, altDown, shiftDown))
             {
                 ResetLastSwitchKeys();
                 MachineStuff.SwitchToMultipleMode(Common.DesMachineID != ID.ALL, true);
             }
 
-            if (Common.HotkeyMatched(vkCode, winDown, CtrlDown, altDown, shiftDown, Setting.Values.HotKeyToggleEasyMouse))
+            if (input.HotKeyToggleEasyMouse.Matches(vkCode, winDown, CtrlDown, altDown, shiftDown))
             {
                 if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
                 {
@@ -616,12 +624,17 @@ namespace MouseWithoutBorders.Class
                     {
                         Setting.Values.EasyMouse = (int)(easyMouseOption == EasyMouseOption.Disable ? EasyMouseOption.Enable : EasyMouseOption.Disable);
 
-                        Common.ShowToolTip($"已通过快捷键将轻松鼠标切换为 [{(EasyMouseOption)Setting.Values.EasyMouse switch { EasyMouseOption.Enable => "启用", EasyMouseOption.Disable => "禁用", EasyMouseOption.Ctrl => "按住 Ctrl", EasyMouseOption.Shift => "按住 Shift", _ => "启用" }}]。可在设置窗口修改快捷键。", 5000);
+                        Common.ShowToolTip(
+                            Loc.F(
+                                "已通过快捷键将轻松鼠标切换为 [{0}]。可在设置窗口修改快捷键。",
+                                "Easy Mouse toggled to [{0}] via hotkey. You can customize the hotkey in Settings.",
+                                Loc.EasyMouseOptionName((EasyMouseOption)Setting.Values.EasyMouse)),
+                            5000);
                         return false;
                     }
                 }
             }
-            else if (Common.HotkeyMatched(vkCode, winDown, CtrlDown, altDown, shiftDown, Setting.Values.HotKeyLockMachine))
+            else if (input.HotKeyLockMachine.Matches(vkCode, winDown, CtrlDown, altDown, shiftDown))
             {
                 if (!Common.RunOnLogonDesktop
                     && !Common.RunOnScrSaverDesktop)
@@ -630,7 +643,7 @@ namespace MouseWithoutBorders.Class
                     {
                         MachineStuff.SwitchToMultipleMode(true, true);
 
-                        var codes = GetVkCodesList(Setting.Values.HotKeyLockMachine);
+                        var codes = GetVkCodesList(input.HotKeyLockMachine);
 
                         foreach (var code in codes)
                         {
@@ -660,9 +673,9 @@ namespace MouseWithoutBorders.Class
                     return false;
                 }
             }
-            else if (Common.HotkeyMatched(vkCode, winDown, CtrlDown, altDown, shiftDown, Setting.Values.HotKeyReconnect))
+            else if (input.HotKeyReconnect.Matches(vkCode, winDown, CtrlDown, altDown, shiftDown))
             {
-                Common.ShowToolTip("正在重新连接...", 2000);
+                Common.ShowToolTip(Loc.T("正在重新连接...", "Reconnecting..."), 2000);
                 Common.LastReconnectByHotKeyTime = Common.GetTick();
                 InitAndCleanup.PleaseReopenSocket = InitAndCleanup.REOPEN_WHEN_HOTKEY;
                 return false;
@@ -693,12 +706,12 @@ namespace MouseWithoutBorders.Class
                     // Issue #26597
                     return true;
                 }
-                else if (vkCode == Setting.Values.HotKeySwitchMachine ||
-                     vkCode == Setting.Values.HotKeySwitchMachine + 1 ||
-                     vkCode == Setting.Values.HotKeySwitchMachine + 2 ||
-                     vkCode == Setting.Values.HotKeySwitchMachine + 3)
+                else if (vkCode == input.HotKeySwitchMachine ||
+                     vkCode == input.HotKeySwitchMachine + 1 ||
+                     vkCode == input.HotKeySwitchMachine + 2 ||
+                     vkCode == input.HotKeySwitchMachine + 3)
                 {
-                    if (Switch2(vkCode - Setting.Values.HotKeySwitchMachine))
+                    if (Switch2(vkCode - input.HotKeySwitchMachine))
                     {
                         return false;
                     }
@@ -726,9 +739,9 @@ namespace MouseWithoutBorders.Class
                     if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
                     {
                         Common.ShowToolTip(
-                            string.Format(
-                                CultureInfo.CurrentCulture,
+                            Loc.F(
                                 "已通过快捷键 Ctrl+Alt+{1}{2} 将控制权切换到 {0}",
+                                "Switched control to {0} via Ctrl+Alt+{1}{2}",
                                 mcName,
                                 Setting.Values.HotKeySwitchMachine == (int)VK.F1 ? "F" : string.Empty,
                                 index + 1),

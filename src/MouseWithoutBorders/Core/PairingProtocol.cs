@@ -15,6 +15,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
+using MouseWithoutBorders.Localization;
+
 namespace MouseWithoutBorders.Core;
 
 internal enum PairingOutcome
@@ -269,17 +271,19 @@ internal static class PairingProtocol
             var serverHello = JsonSerializer.Deserialize<ServerHelloDto>(serverHelloBytes);
             if (serverHello == null)
             {
-                return Failure(PairingOutcome.ProtocolError, "对方返回的配对响应无效。");
+                return Failure(PairingOutcome.ProtocolError, Loc.T("对方返回的配对响应无效。", "Invalid pairing response received from peer."));
             }
 
             if (!string.Equals(serverHello.Status, "Ok", StringComparison.Ordinal))
             {
                 return serverHello.Status switch
                 {
-                    "Busy" => Failure(PairingOutcome.Busy, "对方正在处理另一条配对请求，请稍后再试。"),
-                    "Unavailable" => Failure(PairingOutcome.Unavailable, "对方当前处于锁屏或不可用状态，请在对方登录后重试。"),
-                    "SameMachineName" => Failure(PairingOutcome.SameMachineName, "不能与本机名称相同的电脑配对，请修改其中一台电脑名称或确认 IP 地址。"),
-                    _ => Failure(PairingOutcome.ProtocolError, string.IsNullOrWhiteSpace(serverHello.Message) ? "对方拒绝处理配对请求。" : serverHello.Message),
+                    "Busy" => Failure(PairingOutcome.Busy, Loc.T("对方正在处理另一条配对请求，请稍后再试。", "The peer is handling another pairing request. Please try again shortly.")),
+                    "Unavailable" => Failure(PairingOutcome.Unavailable, Loc.T("对方当前处于锁屏或不可用状态，请在对方登录后重试。", "The peer is locked or unavailable. Sign in on the peer and try again.")),
+                    "SameMachineName" => Failure(PairingOutcome.SameMachineName, Loc.T("不能与本机名称相同的电脑配对，请修改其中一台电脑名称或确认 IP 地址。", "Cannot pair with a computer that has the same name. Rename one PC or verify the IP address.")),
+                    "UnsupportedVersion" => Failure(PairingOutcome.ProtocolError, Loc.T("配对协议版本不兼容，请将两台电脑更新到同一版本的桌无界。", "Incompatible pairing protocol version. Update DWB to the same version on both PCs.")),
+                    "BadRequest" => Failure(PairingOutcome.ProtocolError, Loc.T("配对请求参数无效。", "Invalid pairing request parameters.")),
+                    _ => Failure(PairingOutcome.ProtocolError, string.IsNullOrWhiteSpace(serverHello.Message) ? Loc.T("对方拒绝处理配对请求。", "The peer declined to process the pairing request.") : serverHello.Message),
                 };
             }
 
@@ -288,13 +292,13 @@ internal static class PairingProtocol
                 string.IsNullOrWhiteSpace(serverHello.MachineName) ||
                 serverHello.MachineId == 0)
             {
-                return Failure(PairingOutcome.ProtocolError, "对方返回的配对参数不完整。");
+                return Failure(PairingOutcome.ProtocolError, Loc.T("对方返回的配对参数不完整。", "Incomplete pairing parameters received from peer."));
             }
 
             string peerName = serverHello.MachineName.Trim();
             if (peerName.Equals((localInfo.MachineName ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                return Failure(PairingOutcome.SameMachineName, "不能与本机（相同电脑名称）配对，请确认输入的 IP 地址。");
+                return Failure(PairingOutcome.SameMachineName, Loc.T("不能与本机（相同电脑名称）配对，请确认输入的 IP 地址。", "Cannot pair with this PC (same machine name). Verify the IP address."));
             }
 
             byte[] peerPubKeyBytes = Convert.FromBase64String(serverHello.PublicKey);
@@ -302,7 +306,7 @@ internal static class PairingProtocol
             peerEcdh.ImportSubjectPublicKeyInfo(peerPubKeyBytes, out int readBytes);
             if (readBytes != peerPubKeyBytes.Length)
             {
-                return Failure(PairingOutcome.ProtocolError, "对方公钥格式无效。");
+                return Failure(PairingOutcome.ProtocolError, Loc.T("对方公钥格式无效。", "Invalid public key format from peer."));
             }
 
             DeriveSessionSecrets(ecdh, peerEcdh, clientHelloBytes, serverHelloBytes, derived, out string verificationCode);
@@ -329,17 +333,17 @@ internal static class PairingProtocol
             var decision = JsonSerializer.Deserialize<PairingDecisionDto>(decisionBytes);
             if (decision == null)
             {
-                return Failure(PairingOutcome.ProtocolError, "对方返回的确认结果无效。");
+                return Failure(PairingOutcome.ProtocolError, Loc.T("对方返回的确认结果无效。", "Invalid confirmation received from peer."));
             }
 
             if (!decision.Accepted)
             {
                 if (string.Equals(decision.Reason, "Timeout", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Failure(PairingOutcome.Timeout, "等待对方确认超时，请重新发起配对。");
+                    return Failure(PairingOutcome.Timeout, Loc.T("等待对方确认超时，请重新发起配对。", "Timed out waiting for peer confirmation. Please try again."));
                 }
 
-                return Failure(PairingOutcome.Rejected, "对方已拒绝此次配对请求。");
+                return Failure(PairingOutcome.Rejected, Loc.T("对方已拒绝此次配对请求。", "The peer rejected the pairing request."));
             }
 
             string finalKey;
@@ -351,7 +355,7 @@ internal static class PairingProtocol
             {
                 if (string.IsNullOrWhiteSpace(localInfo.CurrentKey) || !Encryption.IsKeyValid(localInfo.CurrentKey, out _))
                 {
-                    return Failure(PairingOutcome.ProtocolError, "本机当前安全密钥无效，无法完成配对。");
+                    return Failure(PairingOutcome.ProtocolError, Loc.T("本机当前安全密钥无效，无法完成配对。", "This PC's current security key is invalid; cannot complete pairing."));
                 }
 
                 finalKey = localInfo.CurrentKey;
@@ -368,7 +372,7 @@ internal static class PairingProtocol
             {
                 if (string.IsNullOrWhiteSpace(decision.PairingKey) || !Encryption.IsKeyValid(decision.PairingKey, out _))
                 {
-                    return Failure(PairingOutcome.ProtocolError, "对方提供的安全密钥无效。");
+                    return Failure(PairingOutcome.ProtocolError, Loc.T("对方提供的安全密钥无效。", "The security key provided by the peer is invalid."));
                 }
 
                 finalKey = decision.PairingKey;
@@ -387,7 +391,7 @@ internal static class PairingProtocol
             var ack = JsonSerializer.Deserialize<PairingAckDto>(ackBytes);
             if (ack == null || !ack.Ok)
             {
-                return Failure(PairingOutcome.ProtocolError, string.IsNullOrWhiteSpace(ack?.Message) ? "对方未能完成配对确认。" : ack.Message);
+                return Failure(PairingOutcome.ProtocolError, string.IsNullOrWhiteSpace(ack?.Message) ? Loc.T("对方未能完成配对确认。", "The peer failed to complete pairing confirmation.") : ack.Message);
             }
 
             return new PairingResult
@@ -403,19 +407,19 @@ internal static class PairingProtocol
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return Failure(PairingOutcome.Canceled, "已取消配对请求。");
+            return Failure(PairingOutcome.Canceled, Loc.T("已取消配对请求。", "Pairing request canceled."));
         }
         catch (OperationCanceledException)
         {
-            return Failure(PairingOutcome.Timeout, "配对超时，请重试。");
+            return Failure(PairingOutcome.Timeout, Loc.T("配对超时，请重试。", "Pairing timed out. Please try again."));
         }
         catch (AuthenticationTagMismatchException)
         {
-            return Failure(PairingOutcome.ProtocolError, "配对加密校验失败，请重试。");
+            return Failure(PairingOutcome.ProtocolError, Loc.T("配对加密校验失败，请重试。", "Pairing encryption verification failed. Please try again."));
         }
         catch (Exception ex) when (ex is IOException or SocketException or FormatException or JsonException or CryptographicException)
         {
-            return Failure(PairingOutcome.ConnectionFailed, $"配对连接中断：{ex.Message}");
+            return Failure(PairingOutcome.ConnectionFailed, Loc.F("配对连接中断：{0}", "Pairing connection interrupted: {0}", ex.Message));
         }
         finally
         {
@@ -452,8 +456,8 @@ internal static class PairingProtocol
             await ReadExactWithTimeoutAsync(stream, versionBuf, HandshakeTimeoutMs, cancellationToken).ConfigureAwait(false);
             if (versionBuf[0] != ProtocolVersion)
             {
-                await SendErrorServerHelloAsync(stream, "UnsupportedVersion", "配对协议版本不兼容，请将两台电脑更新到同一版本的桌无界。", cancellationToken).ConfigureAwait(false);
-                return Failure(PairingOutcome.ProtocolError, "配对协议版本不兼容。");
+                await SendErrorServerHelloAsync(stream, "UnsupportedVersion", Loc.T("配对协议版本不兼容，请将两台电脑更新到同一版本的桌无界。", "Incompatible pairing protocol version. Update DWB to the same version on both PCs."), cancellationToken).ConfigureAwait(false);
+                return Failure(PairingOutcome.ProtocolError, Loc.T("配对协议版本不兼容。", "Incompatible pairing protocol version."));
             }
 
             byte[] clientHelloBytes = await ReadPlainFrameAsync(stream, HandshakeTimeoutMs, cancellationToken).ConfigureAwait(false);
@@ -464,15 +468,15 @@ internal static class PairingProtocol
                 string.IsNullOrWhiteSpace(clientHello.MachineName) ||
                 clientHello.MachineId == 0)
             {
-                await SendErrorServerHelloAsync(stream, "BadRequest", "配对请求参数无效。", cancellationToken).ConfigureAwait(false);
-                return Failure(PairingOutcome.ProtocolError, "配对请求参数无效。");
+                await SendErrorServerHelloAsync(stream, "BadRequest", Loc.T("配对请求参数无效。", "Invalid pairing request parameters."), cancellationToken).ConfigureAwait(false);
+                return Failure(PairingOutcome.ProtocolError, Loc.T("配对请求参数无效。", "Invalid pairing request parameters."));
             }
 
             string peerName = clientHello.MachineName.Trim();
             if (peerName.Equals((localInfo.MachineName ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                await SendErrorServerHelloAsync(stream, "SameMachineName", "不能与相同电脑名称的设备配对。", cancellationToken).ConfigureAwait(false);
-                return Failure(PairingOutcome.SameMachineName, "不能与相同电脑名称的设备配对。");
+                await SendErrorServerHelloAsync(stream, "SameMachineName", Loc.T("不能与相同电脑名称的设备配对。", "Cannot pair with a device that has the same name."), cancellationToken).ConfigureAwait(false);
+                return Failure(PairingOutcome.SameMachineName, Loc.T("不能与相同电脑名称的设备配对。", "Cannot pair with a device that has the same name."));
             }
 
             byte[] peerPubKeyBytes = Convert.FromBase64String(clientHello.PublicKey);
@@ -480,8 +484,8 @@ internal static class PairingProtocol
             peerEcdh.ImportSubjectPublicKeyInfo(peerPubKeyBytes, out int readBytes);
             if (readBytes != peerPubKeyBytes.Length)
             {
-                await SendErrorServerHelloAsync(stream, "BadRequest", "客户端公钥格式无效。", cancellationToken).ConfigureAwait(false);
-                return Failure(PairingOutcome.ProtocolError, "客户端公钥格式无效。");
+                await SendErrorServerHelloAsync(stream, "BadRequest", Loc.T("客户端公钥格式无效。", "Invalid client public key format."), cancellationToken).ConfigureAwait(false);
+                return Failure(PairingOutcome.ProtocolError, Loc.T("客户端公钥格式无效。", "Invalid client public key format."));
             }
 
             var serverHello = new ServerHelloDto
@@ -563,7 +567,7 @@ internal static class PairingProtocol
 
             if (userDecision == PairingUserDecision.RemoteCanceled)
             {
-                return Failure(PairingOutcome.Canceled, "对方已取消配对请求。");
+                return Failure(PairingOutcome.Canceled, Loc.T("对方已取消配对请求。", "The peer canceled the pairing request."));
             }
 
             if (userDecision != PairingUserDecision.Accept)
@@ -586,8 +590,8 @@ internal static class PairingProtocol
                 }
 
                 return userDecision == PairingUserDecision.Timeout
-                    ? Failure(PairingOutcome.Timeout, "配对请求已超时。")
-                    : Failure(PairingOutcome.Rejected, "已拒绝配对请求。");
+                    ? Failure(PairingOutcome.Timeout, Loc.T("配对请求已超时。", "Pairing request timed out."))
+                    : Failure(PairingOutcome.Rejected, Loc.T("已拒绝配对请求。", "Pairing request rejected."));
             }
 
             string finalKey;
@@ -607,7 +611,7 @@ internal static class PairingProtocol
             {
                 if (string.IsNullOrWhiteSpace(localInfo.CurrentKey) || !Encryption.IsKeyValid(localInfo.CurrentKey, out _))
                 {
-                    return Failure(PairingOutcome.ProtocolError, "本机安全密钥无效，无法完成配对。");
+                    return Failure(PairingOutcome.ProtocolError, Loc.T("本机安全密钥无效，无法完成配对。", "This PC's security key is invalid; cannot complete pairing."));
                 }
 
                 finalKey = localInfo.CurrentKey;
@@ -630,15 +634,15 @@ internal static class PairingProtocol
             var commit = JsonSerializer.Deserialize<PairingCommitDto>(commitBytes);
             if (commit == null || !commit.Confirmed)
             {
-                return Failure(PairingOutcome.Canceled, "对方未确认完成配对。");
+                return Failure(PairingOutcome.Canceled, Loc.T("对方未确认完成配对。", "The peer did not confirm pairing."));
             }
 
             if (useInitiatorKey)
             {
                 if (string.IsNullOrWhiteSpace(commit.PairingKey) || !Encryption.IsKeyValid(commit.PairingKey, out _))
                 {
-                    await TrySendAckAsync(cipher, ok: false, "提供的安全密钥无效。", cancellationToken).ConfigureAwait(false);
-                    return Failure(PairingOutcome.ProtocolError, "对方提供的安全密钥无效。");
+                    await TrySendAckAsync(cipher, ok: false, Loc.T("提供的安全密钥无效。", "Invalid security key provided."), cancellationToken).ConfigureAwait(false);
+                    return Failure(PairingOutcome.ProtocolError, Loc.T("对方提供的安全密钥无效。", "The security key provided by the peer is invalid."));
                 }
 
                 finalKey = commit.PairingKey;
@@ -667,19 +671,19 @@ internal static class PairingProtocol
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return Failure(PairingOutcome.Canceled, "配对已取消。");
+            return Failure(PairingOutcome.Canceled, Loc.T("配对已取消。", "Pairing canceled."));
         }
         catch (OperationCanceledException)
         {
-            return Failure(PairingOutcome.Timeout, "配对超时。");
+            return Failure(PairingOutcome.Timeout, Loc.T("配对超时。", "Pairing timed out."));
         }
         catch (AuthenticationTagMismatchException)
         {
-            return Failure(PairingOutcome.ProtocolError, "配对加密校验失败。");
+            return Failure(PairingOutcome.ProtocolError, Loc.T("配对加密校验失败。", "Pairing encryption verification failed."));
         }
         catch (Exception ex) when (ex is IOException or SocketException or FormatException or JsonException or CryptographicException)
         {
-            return Failure(PairingOutcome.ConnectionFailed, $"配对连接异常：{ex.Message}");
+            return Failure(PairingOutcome.ConnectionFailed, Loc.F("配对连接异常：{0}", "Pairing connection error: {0}", ex.Message));
         }
         finally
         {

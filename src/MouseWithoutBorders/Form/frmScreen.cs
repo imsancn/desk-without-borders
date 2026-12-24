@@ -25,6 +25,7 @@ using Microsoft.PowerToys.Telemetry;
 using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 using MouseWithoutBorders.Properties;
 using MouseWithoutBorders.Theme;
 
@@ -63,6 +64,10 @@ namespace MouseWithoutBorders
 #pragma warning restore CA2213
 
         private readonly FluentToolStripRenderer _menuRenderer = new FluentToolStripRenderer();
+        private ToolStripMenuItem _menuLanguage;
+        private ToolStripMenuItem _menuLangSystem;
+        private ToolStripMenuItem _menuLangZh;
+        private ToolStripMenuItem _menuLangEn;
         private Icon _ownedAppIcon;
         private bool _lastTrayConnectedState;
         private int _lastTrayIconCode = -1;
@@ -87,9 +92,11 @@ namespace MouseWithoutBorders
         {
             InitializeComponent();
             InitializeFluentTheme();
+            BuildLanguageMenu();
+            ApplyLanguage();
             Text = Setting.Values.MyID;
-            NotifyIcon.BalloonTipText = "桌无界";
-            NotifyIcon.BalloonTipTitle = "桌无界";
+            NotifyIcon.BalloonTipText = Loc.AppName;
+            NotifyIcon.BalloonTipTitle = Loc.AppName;
             menuGenDumpFile.Visible = false;
             menuHelp.Visible = false;
 
@@ -133,6 +140,8 @@ namespace MouseWithoutBorders
             UnhookThemeEvents();
 
             Icon trayIcon = NotifyIcon.Icon;
+            FrmDebugOverlay.CloseOverlay();
+            PerformanceDiagnostics.SetEnabled(false);
             NotifyIcon.Visible = false;
             NotifyIcon.Dispose();
             trayIcon?.Dispose();
@@ -150,6 +159,8 @@ namespace MouseWithoutBorders
         {
             Tag = "Quitting...";
 
+            FrmDebugOverlay.CloseOverlay();
+            PerformanceDiagnostics.SetEnabled(false);
             Setting.Values.SwitchCount += Common.SwitchCount;
             Process me = Process.GetCurrentProcess();
             Helper.WndProcCounter++;
@@ -230,7 +241,7 @@ namespace MouseWithoutBorders
                             null,
                             new EventHandler(MenuOnClick));
                         newItem.Tag = "MACHINE: " + inf.Name;
-                        newItem.ToolTipText = "将键鼠控制切换到 " + newMachine;
+                        newItem.ToolTipText = Loc.F("将键鼠控制切换到 {0}", "Switch control to {0}", newMachine);
                         newItem.Visible = true;
                         _ = MainMenu.Items.Add(newItem);
 
@@ -410,8 +421,8 @@ namespace MouseWithoutBorders
                                     if (Encryption.KeyCorrupted && !Setting.Values.FirstRun)
                                     {
                                         Encryption.KeyCorrupted = false;
-                                        string msg = "安全密钥已损坏，请重新设置。";
-                                        MessageBox.Show(msg, "桌无界", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                        string msg = Loc.T("安全密钥已损坏，请重新设置。", "Security key is corrupted. Please set a new key.");
+                                        MessageBox.Show(msg, Loc.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                                     }
                                 }
                             }
@@ -517,7 +528,7 @@ namespace MouseWithoutBorders
 
                                 Common.Sk?.Close(false);
 
-                                Common.ShowToolTip("请先在其中一台电脑上生成安全密钥。", 10000);
+                                Common.ShowToolTip(Loc.T("请先在其中一台电脑上生成安全密钥。", "Please generate a security key on one of the computers first."), 10000);
                             }
                         }
                         else if (!Encryption.KeyCorrupted && !Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop && !Setting.Values.FirstRun && Common.AtLeastOneSocketConnected())
@@ -530,12 +541,12 @@ namespace MouseWithoutBorders
 
                                 Common.Sk?.Close(false);
 
-                                string msg = "安全密钥已过期，请生成新的密钥。";
+                                string msg = Loc.T("安全密钥已过期，请生成新的密钥。", "Security key has expired. Please generate a new key.");
                                 Common.ShowToolTip(msg, 10000);
                             }
                             else if (myKeyDaysToExpire <= 15)
                             {
-                                Common.ShowToolTip($"安全密钥将在 {myKeyDaysToExpire} 天后过期，请重新生成。", 10000);
+                                Common.ShowToolTip(Loc.F("安全密钥将在 {0} 天后过期，请重新生成。", "Security key will expire in {0} days. Please regenerate it.", myKeyDaysToExpire), 10000);
                             }
                         }
                     }
@@ -614,6 +625,19 @@ namespace MouseWithoutBorders
             }
         }
 
+        private void MenuDebugOverlay_Click(object sender, EventArgs e)
+        {
+            if (FrmDebugOverlay.IsOverlayVisible)
+            {
+                FrmDebugOverlay.CloseOverlay();
+            }
+            else
+            {
+                PerformanceDiagnostics.SetEnabled(true);
+                FrmDebugOverlay.ShowOverlay();
+            }
+        }
+
         private void MenuPairByIp_Click(object sender, EventArgs e)
         {
             PairingManager.ShowIpPairingDialog();
@@ -685,8 +709,112 @@ namespace MouseWithoutBorders
             ApplyMenuTheme(ThemeManager.Current);
 
             ThemeManager.ThemeChanged += ThemeManager_ThemeChanged;
+            LanguageManager.LanguageChanged += LanguageManager_LanguageChanged;
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
             _themeEventsHooked = true;
+        }
+
+        private void BuildLanguageMenu()
+        {
+            _menuLanguage = new ToolStripMenuItem();
+            _menuLangSystem = new ToolStripMenuItem { CheckOnClick = false };
+            _menuLangZh = new ToolStripMenuItem("简体中文") { CheckOnClick = false };
+            _menuLangEn = new ToolStripMenuItem("English") { CheckOnClick = false };
+
+            _menuLangSystem.Click += (_, _) => LanguageManager.SetLanguage(AppLanguage.System, persist: true);
+            _menuLangZh.Click += (_, _) => LanguageManager.SetLanguage(AppLanguage.ZhCn, persist: true);
+            _menuLangEn.Click += (_, _) => LanguageManager.SetLanguage(AppLanguage.EnUs, persist: true);
+
+            _menuLanguage.DropDownItems.Add(_menuLangSystem);
+            _menuLanguage.DropDownItems.Add(_menuLangZh);
+            _menuLanguage.DropDownItems.Add(_menuLangEn);
+
+            int insertIdx = MainMenu.Items.IndexOf(menuMachineMatrix);
+            if (insertIdx >= 0)
+            {
+                MainMenu.Items.Insert(insertIdx, _menuLanguage);
+            }
+            else
+            {
+                MainMenu.Items.Add(_menuLanguage);
+            }
+
+            SyncLanguageMenuChecks();
+        }
+
+        private void SyncLanguageMenuChecks()
+        {
+            if (_menuLangSystem == null)
+            {
+                return;
+            }
+
+            AppLanguage mode = LanguageManager.CurrentMode;
+            _menuLangSystem.Checked = mode == AppLanguage.System;
+            _menuLangZh.Checked = mode == AppLanguage.ZhCn;
+            _menuLangEn.Checked = mode == AppLanguage.EnUs;
+        }
+
+        private void LanguageManager_LanguageChanged(object sender, EventArgs e)
+        {
+            try
+            {
+                if (IsDisposed || !IsHandleCreated)
+                {
+                    return;
+                }
+
+                BeginInvoke(new MethodInvoker(() =>
+                {
+                    if (!IsDisposed)
+                    {
+                        ApplyLanguage();
+                    }
+                }));
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex);
+            }
+        }
+
+        private void ApplyLanguage()
+        {
+            menuExit.Text = Loc.T("退出(&X)", "Exit (&X)");
+            menuViewLogs.Text = Loc.T("查看运行日志(&L)", "View Logs (&L)");
+            menuViewLogs.ToolTipText = Loc.T("打开运行日志查看器，查看连接记录与异常堆栈。", "Open the log viewer to inspect connections and errors.");
+            menuAbout.Text = Loc.T("关于(&B)", "About (&B)");
+            menuHelp.Text = Loc.T("帮助与常见问题(&H)", "Help & FAQ (&H)");
+            menuGenDumpFile.Text = Loc.T("生成诊断日志(&G)", "Generate Diagnostic Log (&G)");
+            menuGenDumpFile.ToolTipText = Loc.T("创建用于排查问题的日志文件，保存在程序目录或临时目录中。", "Create a diagnostic log file in the app or temp folder.");
+            menuGetScreenCapture.Text = Loc.T("从以下电脑获取截图(&G)", "Capture Screen From (&G)");
+            menuGetFromAll.Text = Loc.T("全部", "All");
+            menuSendScreenCapture.Text = Loc.T("发送截图到(&C)", "Send Screenshot To (&C)");
+            allToolStripMenuItem.Text = Loc.T("全部", "All");
+            menuSend2Myself.Text = Loc.T("本机", "This PC");
+            menuReinstallKeyboardAndMouseHook.Text = Loc.T("重新安装输入钩子(&R)", "Reinstall Input Hook (&R)");
+            menuReinstallKeyboardAndMouseHook.ToolTipText = Loc.T("当键鼠跨屏控制失效时可尝试重新安装输入钩子。", "Try reinstalling the input hook if cross-screen control stops working.");
+            menuDebugOverlay.Text = Loc.T("性能监控浮窗(&D)", "Performance Overlay (&D)");
+            menuDebugOverlay.ToolTipText = Loc.T("显示或隐藏置顶性能监控浮窗（延迟、接收堆积、速率）。", "Show or hide the always-on-top performance overlay.");
+            menuPairByIp.Text = Loc.T("通过 IP 配对电脑(&P)...", "Pair PC by IP (&P)...");
+            menuPairByIp.ToolTipText = Loc.T("输入另一台电脑的局域网 IP 地址主动发起配对，双方核对验证码确认。", "Enter another PC's LAN IP to start pairing with code verification.");
+            menuMachineMatrix.Text = Loc.T("设置(&S)", "Settings (&S)");
+            MenuAllPC.Text = Loc.T("控制所有电脑（多播模式）(&A)", "Control All PCs (Broadcast) (&A)");
+            MenuAllPC.ToolTipText = Loc.T("将键鼠操作同步发送到所有已连接的电脑。", "Send keyboard and mouse input to all connected PCs simultaneously.");
+
+            if (_menuLanguage != null)
+            {
+                _menuLanguage.Text = Loc.T("语言 (Language)", "Language (语言)");
+                _menuLangSystem.Text = Loc.T("跟随系统", "System");
+                SyncLanguageMenuChecks();
+            }
+
+            UpdateRestartAsAdminMenuItem();
+
+            NotifyIcon.BalloonTipTitle = Loc.AppName;
+            NotifyIcon.BalloonTipText = Loc.AppName;
+            _lastTrayTooltipText = null;
+            UpdateNotifyIcon();
         }
 
         private void UnhookThemeEvents()
@@ -698,6 +826,7 @@ namespace MouseWithoutBorders
 
             _themeEventsHooked = false;
             ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
+            LanguageManager.LanguageChanged -= LanguageManager_LanguageChanged;
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
         }
 
@@ -1070,7 +1199,7 @@ namespace MouseWithoutBorders
 
             if (entries.Count == 0)
             {
-                return "桌无界";
+                return Loc.AppName;
             }
 
             int fixedOverhead = entries.Count - 1;
@@ -1136,7 +1265,7 @@ namespace MouseWithoutBorders
                     NotifyIcon.Visible = true;
                 }
 
-                NotifyIcon.ShowBalloonTip(timeOutInMilliseconds, "桌无界", txt, icon);
+                NotifyIcon.ShowBalloonTip(timeOutInMilliseconds, Loc.AppName, txt, icon);
                 if (forceEvenIfHidingOldUI)
                 {
                     NotifyIcon.Visible = oldNotifyVisibility;
@@ -1187,8 +1316,18 @@ namespace MouseWithoutBorders
 
             if (Program.ShowServiceModeErrorTooltip)
             {
-                Common.ShowToolTip("无法启动系统服务，将以非服务模式继续运行。如需启用服务模式，请在设置中重新配置。", 10000, forceEvenIfHidingOldUI: true);
+                Common.ShowToolTip(
+                    Loc.T(
+                        "无法启动系统服务，将以非服务模式继续运行。如需启用服务模式，请在设置中重新配置。",
+                        "Unable to start the system service. Continuing without service mode."),
+                    10000,
+                    forceEvenIfHidingOldUI: true);
             }
+        }
+
+        private void MenuViewLogs_Click(object sender, EventArgs e)
+        {
+            MachineStuff.ShowLogsPage();
         }
 
         private void MenuAbout_Click(object sender, EventArgs e)
@@ -1237,9 +1376,9 @@ namespace MouseWithoutBorders
             else
             {
                 menuRestartAsAdmin.Visible = true;
-                menuRestartAsAdmin.Text = "以管理员身份重启(&A)";
+                menuRestartAsAdmin.Text = Loc.T("以管理员身份重启(&A)", "Restart as Administrator (&A)");
                 menuRestartAsAdmin.Enabled = true;
-                menuRestartAsAdmin.ToolTipText = "以管理员权限重新启动，解决游戏、任务管理器等高权限窗口无法点击操作的问题。";
+                menuRestartAsAdmin.ToolTipText = Loc.T("以管理员权限重新启动，解决游戏、任务管理器等高权限窗口无法点击操作的问题。", "Restart elevated to control games, Task Manager, and other admin windows.");
             }
         }
 
@@ -1298,7 +1437,9 @@ namespace MouseWithoutBorders
             if (hdc != IntPtr.Zero)
             {
                 NativeMethods.RECT r;
-                string machineMatrix = "桌无界 当前处于多播模式（键鼠操作将同步到所有电脑）：";
+                string machineMatrix = Loc.T(
+                    "桌无界 当前处于多播模式（键鼠操作将同步到所有电脑）：",
+                    "Desk without Borders is in Broadcast Mode (input sent to all PCs): ");
                 r.Top = 0;
                 r.Left = Common.ScreenWidth / 5;
                 r.Right = Common.ScreenWidth - (Common.ScreenWidth / 5);
@@ -1472,11 +1613,11 @@ namespace MouseWithoutBorders
                     File.WriteAllText(logFile, log);
                     if (Common.RunOnLogonDesktop || Common.RunOnScrSaverDesktop)
                     {
-                        _ = MessageBox.Show("已生成诊断日志：" + logFile, "桌无界");
+                        _ = MessageBox.Show(Loc.F("已生成诊断日志：{0}", "Diagnostic log created: {0}", logFile), Loc.AppName);
                     }
                     else
                     {
-                        Common.ShowToolTip("已生成诊断日志：" + logFile + "（路径已复制到剪贴板）。", 10000);
+                        Common.ShowToolTip(Loc.F("已生成诊断日志：{0}（路径已复制到剪贴板）。", "Diagnostic log created: {0} (path copied to clipboard).", logFile), 10000);
                         Clipboard.SetText(logFile);
                     }
                 }
@@ -1490,6 +1631,22 @@ namespace MouseWithoutBorders
         private void MainMenu_Opening(object sender, CancelEventArgs e)
         {
             UpdateMenu();
+            if (_menuLanguage != null)
+            {
+                _menuLanguage.Visible = !Common.RunOnLogonDesktop;
+                SyncLanguageMenuChecks();
+            }
+
+            if (menuViewLogs != null)
+            {
+                menuViewLogs.Visible = !Common.RunOnLogonDesktop;
+            }
+
+            if (menuDebugOverlay != null)
+            {
+                menuDebugOverlay.Visible = Setting.Values.DebugMode && !Common.RunOnLogonDesktop;
+                menuDebugOverlay.Checked = FrmDebugOverlay.IsOverlayVisible;
+            }
 
             ThemePalette palette = ThemeManager.Current;
             ApplyMenuTheme(palette);

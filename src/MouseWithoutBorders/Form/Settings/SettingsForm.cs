@@ -10,6 +10,7 @@ using System.Windows.Forms;
 using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
 using MouseWithoutBorders.Form.Settings;
+using MouseWithoutBorders.Localization;
 using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
@@ -17,6 +18,7 @@ namespace MouseWithoutBorders
     public partial class SettingsForm : System.Windows.Forms.Form
     {
         private SettingsFormPage _currentPage;
+        private FluentToast _toast;
 
         public SettingsForm()
         {
@@ -24,9 +26,9 @@ namespace MouseWithoutBorders
 
             ThemeManager.ApplyFormChrome(this);
             ThemeManager.ThemeChanged += OnThemeChanged;
+            LanguageManager.LanguageChanged += OnLanguageChanged;
 
-            toolTipManual.ToolTipTitle = "桌无界";
-            Text = "桌无界 - 快速配对向导";
+            Text = Loc.T("桌无界 - 快速配对向导", "DWB - Quick Pairing Wizard");
 
             Logger.LogDebug("FIRST RUN, SHOWING THE FIRST SETUP PAGE.");
 
@@ -71,6 +73,7 @@ namespace MouseWithoutBorders
                 page.NextPage += PageNextPage;
                 page.Dock = DockStyle.Fill;
                 page.ApplyTheme(ThemeManager.Current);
+                page.ApplyLanguage();
                 contentPanel.Controls.Add(page);
                 page.Visible = true;
                 _header.Step = page.WizardStepIndex;
@@ -134,6 +137,43 @@ namespace MouseWithoutBorders
             ApplyCurrentTheme();
         }
 
+        private void OnLanguageChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new MethodInvoker(ApplyCurrentLanguage));
+                }
+                catch (InvalidOperationException)
+                {
+                    // Form is closing.
+                }
+
+                return;
+            }
+
+            ApplyCurrentLanguage();
+        }
+
+        private void ApplyCurrentLanguage()
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            Text = Loc.T("桌无界 - 快速配对向导", "DWB - Quick Pairing Wizard");
+            _header.Invalidate();
+            _currentPage?.ApplyLanguage();
+            Invalidate(true);
+        }
+
         private void ApplyCurrentTheme()
         {
             if (IsDisposed)
@@ -146,33 +186,35 @@ namespace MouseWithoutBorders
             contentPanel.BackColor = palette.WindowBg;
             _header.ApplyTheme(palette);
             _currentPage?.ApplyTheme(palette);
+            _toast?.ApplyTheme(palette);
             Invalidate(true);
         }
 
-        private string lastMessage = string.Empty;
-        private static readonly string[] Separator = new string[] { "\r\n" };
-
         internal void ShowTip(ToolTipIcon icon, string msg, int durationInMilliseconds)
         {
-            int x = 0;
-            string text = msg + $"\r\n {(lastMessage.Equals(msg, StringComparison.OrdinalIgnoreCase) ? string.Empty : $"\r\n上一条消息/错误：{lastMessage}")} ";
-            lastMessage = msg;
-            int lines = text.Split(Separator, StringSplitOptions.None).Length;
-            int y = Math.Max(0, ClientSize.Height - (lines * 18) - 60);
+            if (IsDisposed || string.IsNullOrWhiteSpace(msg))
+            {
+                return;
+            }
 
-            toolTipManual.Hide(this);
-
-            toolTipManual.ToolTipIcon = icon;
-            toolTipManual.Show(text, this, x, y, durationInMilliseconds);
+            _toast ??= new FluentToast(this, contentPanel);
+            _toast.ShowMessage(icon, msg.Trim(), durationInMilliseconds);
         }
 
         /// <summary>Unified brand header with the three-step progress pills.</summary>
         private sealed class WizardHeader : System.Windows.Forms.Control, IThemeAware
         {
-            private static readonly string[] StepTitles = { "选择方式", "验证码 / 连接", "完成" };
-
             private ThemePalette _palette = ThemeManager.Current;
             private int _step = 1;
+            private RectangleF _langPillRect;
+            private bool _langHovered;
+
+            private static string[] GetStepTitles() => new[]
+            {
+                Loc.T("选择方式", "Method"),
+                Loc.T("验证码 / 连接", "Verify / Connect"),
+                Loc.T("完成", "Finish"),
+            };
 
             internal WizardHeader()
             {
@@ -192,12 +234,45 @@ namespace MouseWithoutBorders
                 get => _step;
                 set
                 {
-                    int normalized = Math.Clamp(value, 1, StepTitles.Length);
+                    int normalized = Math.Clamp(value, 1, 3);
                     if (_step != normalized)
                     {
                         _step = normalized;
                         Invalidate();
                     }
+                }
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                bool hovered = _langPillRect.Contains(e.Location);
+                if (hovered != _langHovered)
+                {
+                    _langHovered = hovered;
+                    Cursor = hovered ? Cursors.Hand : Cursors.Default;
+                    Invalidate();
+                }
+            }
+
+            protected override void OnMouseLeave(EventArgs e)
+            {
+                base.OnMouseLeave(e);
+                if (_langHovered)
+                {
+                    _langHovered = false;
+                    Cursor = Cursors.Default;
+                    Invalidate();
+                }
+            }
+
+            protected override void OnMouseClick(MouseEventArgs e)
+            {
+                base.OnMouseClick(e);
+                if (e.Button == MouseButtons.Left && _langPillRect.Contains(e.Location))
+                {
+                    AppLanguage next = LanguageManager.IsEnglish ? AppLanguage.ZhCn : AppLanguage.EnUs;
+                    LanguageManager.SetLanguage(next, persist: true);
                 }
             }
 
@@ -225,38 +300,62 @@ namespace MouseWithoutBorders
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 try
                 {
-                    // Row 1: brand tile + title + step counter.
+                    string[] stepTitles = GetStepTitles();
+
+                    // Row 1: brand tile + title + language toggle pill + step counter.
                     float tile = 22f * s;
                     DwbIconFactory.DrawInfinityAppTile(g, new RectangleF(marginX, (rowH - tile) / 2f, tile, tile));
 
                     using (Font titleFont = ThemePalette.CreateUiFont(10f, FontStyle.Bold))
                     using (Font counterFont = ThemePalette.CreateUiFont(8.75f))
+                    using (Font langFont = ThemePalette.CreateUiFont(7.75f, FontStyle.Bold))
                     {
                         int textX = (int)Math.Round(marginX + tile + (10f * s));
-                        var titleRect = new Rectangle(textX, 0, Math.Max(0, (int)(Width * 0.6f)), (int)Math.Round(rowH));
+                        var titleRect = new Rectangle(textX, 0, Math.Max(0, (int)(Width * 0.52f)), (int)Math.Round(rowH));
                         TextRenderer.DrawText(
                             g,
-                            "桌无界 · 快速配对向导",
+                            Loc.T("桌无界 · 快速配对向导", "DWB · Quick Pairing Wizard"),
                             titleFont,
                             titleRect,
                             p.Text,
-                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-                        int counterW = (int)Math.Round(120f * s);
+                        string counterText = Loc.F("步骤 {0} / {1}", "Step {0} / {1}", _step, stepTitles.Length);
+                        int counterW = TextRenderer.MeasureText(counterText, counterFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + (int)Math.Round(4f * s);
                         var counterRect = new Rectangle(Width - (int)Math.Round(marginX) - counterW, 0, counterW, (int)Math.Round(rowH));
                         TextRenderer.DrawText(
                             g,
-                            $"步骤 {_step} / {StepTitles.Length}",
+                            counterText,
                             counterFont,
                             counterRect,
                             p.MutedText,
                             TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+                        string langText = LanguageManager.IsEnglish ? "中文" : "EN";
+                        float pillLangW = Math.Max(42f * s, TextRenderer.MeasureText(langText, langFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + (16f * s));
+                        float pillLangH = 22f * s;
+                        _langPillRect = new RectangleF(counterRect.Left - (10f * s) - pillLangW, (rowH - pillLangH) / 2f, pillLangW, pillLangH);
+                        using (GraphicsPath langPath = FluentGraphics.CreateRoundedRect(_langPillRect, pillLangH / 2f))
+                        using (var langFill = new SolidBrush(_langHovered ? p.HoverBg : p.CardSubBg))
+                        using (var langBorder = new Pen(_langHovered ? p.Accent : p.Border, 1f))
+                        {
+                            g.FillPath(langFill, langPath);
+                            g.DrawPath(langBorder, langPath);
+                        }
+
+                        TextRenderer.DrawText(
+                            g,
+                            langText,
+                            langFont,
+                            Rectangle.Round(_langPillRect),
+                            _langHovered ? p.Accent : p.Text,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
                     }
 
                     // Row 2: three progress pills.
                     float gap = 10f * s;
                     float totalW = Width - (marginX * 2f);
-                    float pillW = (totalW - (gap * (StepTitles.Length - 1))) / StepTitles.Length;
+                    float pillW = (totalW - (gap * (stepTitles.Length - 1))) / stepTitles.Length;
                     float pillH = 28f * s;
                     float pillY = rowH + ((rowH - pillH) / 2f) - (2f * s);
 
@@ -264,7 +363,7 @@ namespace MouseWithoutBorders
                     using Font pillActiveFont = ThemePalette.CreateUiFont(9f, FontStyle.Bold);
                     using Font numberFont = ThemePalette.CreateUiFont(7.75f, FontStyle.Bold);
 
-                    for (int i = 0; i < StepTitles.Length; i++)
+                    for (int i = 0; i < stepTitles.Length; i++)
                     {
                         int stepNumber = i + 1;
                         bool done = stepNumber < _step;
@@ -321,7 +420,7 @@ namespace MouseWithoutBorders
                         var labelRect = new Rectangle(labelX, (int)Math.Round(pill.Y), Math.Max(0, (int)Math.Round(pill.Right - labelX - (8f * s))), (int)Math.Round(pillH));
                         TextRenderer.DrawText(
                             g,
-                            StepTitles[i],
+                            stepTitles[i],
                             active ? pillActiveFont : pillFont,
                             labelRect,
                             textColor,

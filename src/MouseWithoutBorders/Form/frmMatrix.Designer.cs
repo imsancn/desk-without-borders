@@ -15,6 +15,7 @@ namespace MouseWithoutBorders
             if (disposing)
             {
                 MouseWithoutBorders.Theme.ThemeManager.ThemeChanged -= OnThemeChanged;
+                MouseWithoutBorders.Localization.LanguageManager.LanguageChanged -= OnLanguageChanged;
 
                 if (helperTimer != null)
                 {
@@ -22,6 +23,16 @@ namespace MouseWithoutBorders
                     helperTimer.Dispose();
                     helperTimer = null;
                 }
+
+                if (_logSearchTimer != null)
+                {
+                    _logSearchTimer.Stop();
+                    _logSearchTimer.Dispose();
+                    _logSearchTimer = null;
+                }
+
+                _toast?.Dispose();
+                _toast = null;
 
                 _appIcon?.Dispose();
                 _appIcon = null;
@@ -41,22 +52,7 @@ namespace MouseWithoutBorders
         private void InitializeComponent()
         {
             this.components = new System.ComponentModel.Container();
-            this.toolTip = new System.Windows.Forms.ToolTip(this.components);
-            this.toolTipManual = new System.Windows.Forms.ToolTip(this.components);
             this.SuspendLayout();
-            //
-            // toolTip
-            //
-            this.toolTip.AutomaticDelay = 250;
-            this.toolTip.AutoPopDelay = 7000;
-            this.toolTip.InitialDelay = 250;
-            this.toolTip.ReshowDelay = 50;
-            this.toolTip.ToolTipIcon = System.Windows.Forms.ToolTipIcon.Info;
-            this.toolTip.ToolTipTitle = "桌无界";
-            //
-            // toolTipManual
-            //
-            this.toolTipManual.ToolTipTitle = "桌无界";
             //
             // FrmMatrix
             //
@@ -71,7 +67,7 @@ namespace MouseWithoutBorders
             this.MinimumSize = new System.Drawing.Size(840, 580);
             this.Name = "FrmMatrix";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "桌无界 (Desk without Borders)";
+            this.Text = "Desk without Borders";
             this.DragDrop += new System.Windows.Forms.DragEventHandler(this.Form_DragDrop);
             this.DragEnter += new System.Windows.Forms.DragEventHandler(this.Form_DragEnter);
             this.DragLeave += new System.EventHandler(this.FrmMatrix_DragLeave);
@@ -86,8 +82,6 @@ namespace MouseWithoutBorders
         #endregion
 
         private System.ComponentModel.IContainer components = null;
-        private System.Windows.Forms.ToolTip toolTip;
-        private System.Windows.Forms.ToolTip toolTipManual;
         private System.Drawing.Icon _appIcon;
     }
 }

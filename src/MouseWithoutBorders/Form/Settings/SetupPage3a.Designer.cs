@@ -16,9 +16,9 @@ namespace MouseWithoutBorders
             //
             // Header
             //
-            this.titleLabel = this.MakeLabel("正在连接服务端", 15.5F, System.Drawing.FontStyle.Bold, new System.Drawing.Rectangle(116, 10, 308, 32), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide);
+            this.titleLabel = this.MakeLabel("Connecting to Server", 15.5F, System.Drawing.FontStyle.Bold, new System.Drawing.Rectangle(116, 10, 308, 32), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide);
             this.titleLabel.Name = "titleLabel";
-            this.TargetLabel = this.MakeLabel("正在与服务端建立加密连接", 9.25F, System.Drawing.FontStyle.Regular, new System.Drawing.Rectangle(28, 44, 484, 22), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide);
+            this.TargetLabel = this.MakeLabel("Establishing an encrypted connection", 9.25F, System.Drawing.FontStyle.Regular, new System.Drawing.Rectangle(28, 44, 484, 22), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide);
             this.TargetLabel.AutoEllipsis = true;
             this.TargetLabel.Name = "TargetLabel";
             //
@@ -35,16 +35,16 @@ namespace MouseWithoutBorders
             };
             this.connectingCard.Controls.Add(this.progressBar);
 
-            this.labelStatus = this.MakeLabel("正在建立安全连接...", 10F, System.Drawing.FontStyle.Bold, new System.Drawing.Rectangle(20, 86, 444, 34), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide, this.connectingCard);
+            this.labelStatus = this.MakeLabel("Establishing secure connection...", 10F, System.Drawing.FontStyle.Bold, new System.Drawing.Rectangle(20, 86, 444, 34), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide, this.connectingCard);
             this.labelStatus.Name = "labelStatus";
-            this.elapsedLabel = this.MakeLabel("已用时 0s / 12s", 8.75F, System.Drawing.FontStyle.Regular, new System.Drawing.Rectangle(20, 124, 444, 24), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide, this.connectingCard);
+            this.elapsedLabel = this.MakeLabel("Elapsed 0s / 12s", 8.75F, System.Drawing.FontStyle.Regular, new System.Drawing.Rectangle(20, 124, 444, 24), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide, this.connectingCard);
             this.elapsedLabel.Name = "elapsedLabel";
             //
             // Feature preview strip card
             //
             this.featureCard = this.MakeCard(new System.Drawing.Rectangle(28, 272, 484, 134), true);
             this.featureCard.Name = "featureCard";
-            this.featureCaptionLabel = this.MakeLabel("连接成功后即可使用", 8.75F, System.Drawing.FontStyle.Regular, new System.Drawing.Rectangle(16, 12, 452, 20), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide, this.featureCard);
+            this.featureCaptionLabel = this.MakeLabel("Available once connected", 8.75F, System.Drawing.FontStyle.Regular, new System.Drawing.Rectangle(16, 12, 452, 20), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide, this.featureCard);
             this.featureCaptionLabel.Name = "featureCaptionLabel";
 
             this.featureStrip = new FeaturePreviewStrip

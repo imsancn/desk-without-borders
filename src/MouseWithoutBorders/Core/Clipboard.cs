@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Diagnostics;
@@ -13,12 +14,14 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
 using Microsoft.PowerToys.Telemetry;
 using MouseWithoutBorders.Class;
+using MouseWithoutBorders.Localization;
 
 using SystemClipboard = System.Windows.Forms.Clipboard;
 
@@ -39,13 +42,14 @@ internal static class Clipboard
     private static readonly char[] NullSeparator = new char[] { '\0' };
 
     internal const uint BIG_CLIPBOARD_DATA_TIMEOUT = 30000;
-    private const uint MAX_CLIPBOARD_DATA_SIZE_CAN_BE_SENT_INSTANTLY_TCP = 1024 * 1024; // 1MB
     private const uint MAX_CLIPBOARD_FILE_SIZE_CAN_BE_SENT = 100 * 1024 * 1024; // 100MB
     private const int TEXT_HEADER_SIZE = 12;
-    private const int DATA_SIZE = 48;
     private const string TEXT_TYPE_SEP = "{4CFF57F7-BEDD-43d5-AE8F-27A61E886F2F}";
     private static readonly object LastDragDropFileLock = new();
     private static long lastClipboardEventTime;
+    private static long revision;
+
+    internal static long Revision => Volatile.Read(ref revision);
     private static string lastMachineWithClipboardData;
     private static string lastDragDropFile;
     private static LocalPathLease lastDragDropFileLease;
@@ -364,7 +368,8 @@ internal static class Clipboard
             IsClipboardDataImage = false;
             LastClipboardData = null;
             LastDragDropFile = null;
-            GC.Collect();
+            Interlocked.Increment(ref revision);
+            Interlocked.Exchange(ref clipboardCopiedTime, 0);
 
             string stringData = null;
             byte[] byteData = null;
@@ -447,7 +452,7 @@ internal static class Clipboard
                     Logger.LogDebug("Plain/Zip = " + texts.Length.ToString(CultureInfo.CurrentCulture) + "/" +
                         ms.Length.ToString(CultureInfo.CurrentCulture));
 
-                    LastClipboardData = ms.GetBuffer();
+                    LastClipboardData = ms.ToArray();
                 }
             }
             else if (byteData != null)
@@ -477,7 +482,7 @@ internal static class Clipboard
 
             if (LastClipboardData != null && LastClipboardData.Length > 0)
             {
-                if (LastClipboardData.Length > MAX_CLIPBOARD_DATA_SIZE_CAN_BE_SENT_INSTANTLY_TCP)
+                if (LastClipboardData.Length > ClipboardAssembler.MaxBytes)
                 {
                     Common.SendClipboardBeat();
                     Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_BIG_CLIPBOARD, -1, Common.ICON_BIG_CLIPBOARD, -1 });
@@ -501,123 +506,52 @@ internal static class Clipboard
 
     private static void SendClipboardDataUsingTCP(byte[] bytes, bool image)
     {
-        if (Common.Sk == null)
+        SocketStuff sk = Common.Sk;
+        if (sk == null || sk.ConnectionLifetime.IsCancellationRequested)
         {
             return;
         }
 
-        new Task(() =>
+        // Capture content once per copy, not per fragment or connection.
+        byte[] copy = bytes.AsSpan().ToArray();
+        var machines = Setting.Values.Input.Machines;
+        ID source = Common.MachineID;
+        foreach (TcpSk route in sk.Routes)
         {
-            // SuppressFlow fixes an issue on service mode, where the helper process can't get enough permissions to be started again.
-            // More details can be found on: https://github.com/microsoft/PowerToys/pull/36892
-            using var asyncFlowControl = ExecutionContext.SuppressFlow();
-
-            System.Threading.Thread thread = Thread.CurrentThread;
-            thread.Name = $"{nameof(SendClipboardDataUsingTCP)}.{thread.ManagedThreadId}";
-            Thread.UpdateThreads(thread);
-            int l = bytes.Length;
-            int index = 0;
-            int len;
-            DATA package = new();
-            byte[] buf = new byte[Package.PACKAGE_SIZE_EX];
-            int dataStart = Package.PACKAGE_SIZE_EX - DATA_SIZE;
-
-            while (true)
+            if (route.Available && route.MachineId != (uint)source && machines.Contains(route.MachineName.Trim()) &&
+                !route.Sender.EnqueueClipboard(copy, image, source))
             {
-                if ((index + DATA_SIZE) > l)
-                {
-                    len = l - index;
-                    Array.Clear(buf, 0, Package.PACKAGE_SIZE_EX);
-                }
-                else
-                {
-                    len = DATA_SIZE;
-                }
-
-                Array.Copy(bytes, index, buf, dataStart, len);
-                package.Bytes = buf;
-
-                package.Type = image ? PackageType.ClipboardImage : PackageType.ClipboardText;
-                package.Des = ID.ALL;
-                Common.SkSend(package, (uint)Common.MachineID);
-
-                index += DATA_SIZE;
-                if (index >= l)
-                {
-                    break;
-                }
+                Logger.Log("Instant clipboard queue full or closed.");
             }
-
-            package.Type = PackageType.ClipboardDataEnd;
-            package.Des = ID.ALL;
-            Common.SkSend(package, (uint)Common.MachineID);
-        }).Start();
+        }
     }
 
-    internal static void ReceiveClipboardDataUsingTCP(DATA data, bool image, TcpSk tcp)
+    internal static void ReceiveInstantClipboard(MemoryStream content, bool image, long expectedRevision)
     {
+        if (Interlocked.CompareExchange(ref revision, expectedRevision + 1, expectedRevision) != expectedRevision)
+        {
+            return;
+        }
+
         try
         {
-            if (Common.Sk == null || Common.RunOnLogonDesktop || Common.RunOnScrSaverDesktop)
-            {
-                return;
-            }
-
-            MemoryStream m = new();
-            int dataStart = Package.PACKAGE_SIZE_EX - DATA_SIZE;
-            m.Write(data.Bytes, dataStart, DATA_SIZE);
-            int unexpectedCount = 0;
-
-            bool done = false;
-            do
-            {
-                data = SocketStuff.TcpReceiveData(tcp, out int err);
-
-                switch (data.Type)
-                {
-                    case PackageType.ClipboardImage:
-                    case PackageType.ClipboardText:
-                        m.Write(data.Bytes, dataStart, DATA_SIZE);
-                        break;
-
-                    case PackageType.ClipboardDataEnd:
-                        done = true;
-                        break;
-
-                    default:
-                        Receiver.ProcessPackage(data, tcp);
-                        if (++unexpectedCount > 100)
-                        {
-                            Logger.Log("ReceiveClipboardDataUsingTCP: unexpectedCount > 100!");
-                            done = true;
-                        }
-
-                        break;
-                }
-            }
-            while (!done);
-
-            LastClipboardEventTime = Common.GetTick();
-
+            Interlocked.Exchange(ref clipboardCopiedTime, 0);
             if (image)
             {
-                Image im = Image.FromStream(m);
-                Clipboard.SetImage(im);
-                LastClipboardEventTime = Common.GetTick();
+                Package.PackageReceived.ClipboardImage++;
+                SetImage(content, expectedRevision + 1);
             }
             else
             {
-                Clipboard.SetClipboardData(m.GetBuffer());
-                LastClipboardEventTime = Common.GetTick();
+                Package.PackageReceived.ClipboardText++;
+                SetClipboardData(content, expectedRevision + 1);
             }
-
-            m.Dispose();
 
             Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_SMALL_CLIPBOARD, -1, Common.ICON_SMALL_CLIPBOARD, -1 });
         }
         catch (Exception e)
         {
-            Logger.Log("ReceiveClipboardDataUsingTCP: " + Logger.FormatException(e));
+            Logger.Log("ReceiveInstantClipboard: " + Logger.FormatException(e));
         }
     }
 
@@ -700,7 +634,12 @@ internal static class Clipboard
                 return;
             }
 
-            Common.ShowToolTip("正在连接到 " + remoteMachine, 2000, ToolTipIcon.Info, Setting.Values.ShowClipNetStatus, logText: "Connecting to " + Logger.MaskName(remoteMachine));
+            Common.ShowToolTip(
+                Loc.F("正在连接到 {0}", "Connecting to {0}", remoteMachine),
+                2000,
+                ToolTipIcon.Info,
+                Setting.Values.ShowClipNetStatus,
+                logText: "Connecting to " + Logger.MaskName(remoteMachine));
 
             clipboardTcpClient = ConnectToRemoteClipboardSocket(remoteMachine, owner);
         }
@@ -962,7 +901,7 @@ internal static class Clipboard
                             "Could not create desktop destination file while impersonating the logged-on user: {0}",
                             destinationPath));
                         Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_ERROR, -1, Common.ICON_ERROR, -1 });
-                        Common.ShowToolTip("无法创建目标文件。", 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
+                        Common.ShowToolTip(Loc.T("无法创建目标文件。", "Unable to create target file."), 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
                         return;
                     }
                 }
@@ -973,7 +912,7 @@ internal static class Clipboard
                     if (!TryCreateDestinationFile(tempFile))
                     {
                         Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_ERROR, -1, Common.ICON_ERROR, -1 });
-                        Common.ShowToolTip("无法创建目标文件。", 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
+                        Common.ShowToolTip(Loc.T("无法创建目标文件。", "Unable to create target file."), 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
                         return;
                     }
                 }
@@ -984,7 +923,7 @@ internal static class Clipboard
                     if (!TryCreateDestinationFile(tempFile))
                     {
                         Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_ERROR, -1, Common.ICON_ERROR, -1 });
-                        Common.ShowToolTip("无法创建目标文件。", 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
+                        Common.ShowToolTip(Loc.T("无法创建目标文件。", "Unable to create target file."), 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
                         return;
                     }
                 }
@@ -1026,7 +965,7 @@ internal static class Clipboard
                 Logger.Log($"Received incomplete file: expected {dataSize} bytes, wrote {m.Length} bytes.");
                 CloseDestinationFile();
                 Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_ERROR, -1, Common.ICON_ERROR, -1 });
-                Common.ShowToolTip("未能完整接收目标文件。", 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
+                Common.ShowToolTip(Loc.T("未能完整接收目标文件。", "Failed to receive the complete target file."), 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
                 return;
             }
 
@@ -1044,7 +983,7 @@ internal static class Clipboard
 
                 if (fileName.StartsWith("image", StringComparison.CurrentCultureIgnoreCase))
                 {
-                    Clipboard.SetImage(Image.FromStream(m));
+                    SetImage(m, Revision);
                     toolTipText = string.Format(
                         CultureInfo.CurrentCulture,
                         "{0} {1} from {2} is in Clipboard.",
@@ -1054,14 +993,13 @@ internal static class Clipboard
                 }
                 else if (fileName.StartsWith("text", StringComparison.CurrentCultureIgnoreCase))
                 {
-                    byte[] data = (m as MemoryStream).GetBuffer();
                     toolTipText = string.Format(
                         CultureInfo.CurrentCulture,
                         "{0} {1} from {2} is in Clipboard.",
                         sizeText,
                         "text",
                         remoteMachine);
-                    Clipboard.SetClipboardData(data);
+                    SetClipboardData(m, Revision);
                 }
                 else if (tempFile != null)
                 {
@@ -1135,7 +1073,7 @@ internal static class Clipboard
         {
             Logger.Log($"{nameof(ReceiveAndProcessClipboardData)}: {Logger.FormatException(e)}");
             Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_ERROR, -1, Common.ICON_ERROR, -1 });
-            Common.ShowToolTip("未能完整接收目标文件。", 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
+            Common.ShowToolTip(Loc.T("未能完整接收目标文件。", "Failed to receive the complete target file."), 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
         }
         catch (Exception e)
         {
@@ -1335,7 +1273,12 @@ internal static class Clipboard
 
             if (!handShaken && !owner.ConnectionLifetime.IsCancellationRequested)
             {
-                string msg = $"剪贴板连接被拒绝：{name}:{remoteName}/{package.Src}";
+                string msg = Loc.F(
+                    "剪贴板连接被拒绝：{0}:{1}/{2}",
+                    "Clipboard connection rejected: {0}:{1}/{2}",
+                    name,
+                    remoteName,
+                    package.Src);
                 string log = $"Clipboard connection rejected: {Logger.MaskName(name)}:{remoteLogName}/{package.Src}";
                 Logger.Log(log);
                 Common.ShowToolTip(msg, 3000, ToolTipIcon.Warning, logText: log);
@@ -1415,52 +1358,49 @@ internal static class Clipboard
         }
     }
 
-    private static void SetClipboardData(byte[] data)
+    internal static string DecodeText(Stream data)
     {
-        if (data == null || data.Length <= 0)
+        data.Position = 0;
+        using DeflateStream deflate = new(data, CompressionMode.Decompress, leaveOpen: true);
+        using StreamReader reader = new(deflate, Encoding.Unicode, detectEncodingFromByteOrderMarks: false, bufferSize: 8192);
+        char[] buffer = ArrayPool<char>.Shared.Rent(8192);
+        try
         {
-            Logger.Log("data is null or empty!");
-            return;
-        }
-
-        if (data.Length > 1024000)
-        {
-            Common.ShowToolTip(
-                string.Format(
-                    CultureInfo.CurrentCulture,
-                    "Decompressing {0} clipboard data ...",
-                    (data.Length / 1024).ToString(CultureInfo.CurrentCulture) + "KB"),
-                5000,
-                ToolTipIcon.Info,
-                Setting.Values.ShowClipNetStatus);
-        }
-
-        string st = string.Empty;
-
-        using (MemoryStream ms = new(data))
-        {
-            using DeflateStream s = new(ms, CompressionMode.Decompress, true);
-            const int BufferSize = 1024000; // Buffer size should be big enough, this is critical to performance!
-
-            int rv = 0;
-
-            do
+            StringBuilder text = new();
+            int count;
+            while ((count = reader.Read(buffer.AsSpan())) > 0)
             {
-                byte[] buffer = new byte[BufferSize];
-                rv = s.ReadEx(buffer, 0, BufferSize);
+                if (text.Length + count > MAX_CLIPBOARD_FILE_SIZE_CAN_BE_SENT / sizeof(char))
+                {
+                    throw new InvalidDataException("Expanded clipboard text exceeds the transfer limit.");
+                }
 
-                if (rv > 0)
-                {
-                    st += Common.GetStringU(buffer);
-                }
-                else
-                {
-                    break;
-                }
+                text.Append(buffer, 0, count);
             }
-            while (true);
-        }
 
+            return text.ToString();
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
+    private static void SetClipboardData(Stream data, long expectedRevision)
+    {
+        string text = DecodeText(data);
+        Common.DoSomethingInUIThread(() =>
+        {
+            if (Revision == expectedRevision)
+            {
+                LastClipboardEventTime = Common.GetTick();
+                ApplyTextFormats(text);
+            }
+        });
+    }
+
+    private static void ApplyTextFormats(string st)
+    {
         int textTypeCount = 0;
         string[] texts = st.Split(new string[] { TEXT_TYPE_SEP }, StringSplitOptions.RemoveEmptyEntries);
         string tmp;
@@ -1473,7 +1413,7 @@ internal static class Clipboard
                 continue;
             }
 
-            tmp = txt[3..];
+            tmp = txt.Length >= 3 ? txt[3..] : string.Empty;
 
             if (txt.StartsWith("RTF", StringComparison.CurrentCultureIgnoreCase))
             {
@@ -1547,10 +1487,19 @@ internal static class Clipboard
         });
     }
 
-    private static void SetImage(Image image)
+    private static void SetImage(Stream data, long expectedRevision)
     {
+        data.Position = 0;
+        using Image decoded = Image.FromStream(data);
+        var copy = new Bitmap(decoded);
         Common.DoSomethingInUIThread(() =>
         {
+            using var image = copy;
+            if (Revision != expectedRevision)
+            {
+                return;
+            }
+
             try
             {
                 _ = IpcChannelHelper.Retry(

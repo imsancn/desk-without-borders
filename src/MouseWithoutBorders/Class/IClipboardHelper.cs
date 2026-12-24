@@ -23,6 +23,7 @@ using StreamJsonRpc;
 
 #if !MM_HELPER
 using MouseWithoutBorders.Class;
+using MouseWithoutBorders.Localization;
 #endif
 
 using SystemClipboard = System.Windows.Forms.Clipboard;
@@ -222,7 +223,12 @@ namespace MouseWithoutBorders
                 catch (Exception e)
                 {
                     CleanupStream();
-                    Common.ShowToolTip("剪贴板共享初始化失败，剪贴板同步将无法正常工作。", 5000, ToolTipIcon.Error);
+                    Common.ShowToolTip(
+                        Loc.T(
+                            "剪贴板共享初始化失败，剪贴板同步将无法正常工作。",
+                            "Failed to initialize clipboard sharing. Clipboard sync will not work properly."),
+                        5000,
+                        ToolTipIcon.Error);
                     Logger.Log(e);
                 }
             }

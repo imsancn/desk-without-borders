@@ -368,7 +368,7 @@ namespace MouseWithoutBorders.Class
         /// <param name="clockSkewInMS_forTesting">When doing unit tests it's nice to be able to fudge with the clock time, adding milliseconds, instead of sleeping.</param>
         internal static bool IsAlive(MachineInf inf, int clockSkewInMS_forTesting = 0)
         {
-            return inf.Id != ID.NONE && (Common.GetTick() + clockSkewInMS_forTesting - inf.Time <= MachineStuff.HEARTBEAT_TIMEOUT || Common.IsConnectedTo(inf.Id));
+            return inf.Id != ID.NONE && (Common.GetTick() + clockSkewInMS_forTesting - inf.Time <= MachineStuff.HEARTBEAT_TIMEOUT || Common.HasConnectedSocketTo(inf.Id));
         }
 
         private static bool NamesAreEqual(string name1, string name2)

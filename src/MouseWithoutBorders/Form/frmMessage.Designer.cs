@@ -47,7 +47,7 @@
             this.labelTitle.Name = "labelTitle";
             this.labelTitle.Size = new System.Drawing.Size(168, 16);
             this.labelTitle.TabIndex = 0;
-            this.labelTitle.Text = "桌无界 (Desk without Borders)";
+            this.labelTitle.Text = "Desk without Borders";
             // 
             // textExtraInfo
             // 
@@ -125,7 +125,7 @@
             this.Icon = ((System.Drawing.Icon)(resources.GetObject("$this.Icon")));
             this.Name = "frmMessage";
             this.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
-            this.Text = "提示";
+            this.Text = "Notice";
             this.TopMost = true;
             this.FormClosed += new System.Windows.Forms.FormClosedEventHandler(this.FrmMessage_FormClosed);
             ((System.ComponentModel.ISupportInitialize)(this.pictureBoxIcon)).EndInit();

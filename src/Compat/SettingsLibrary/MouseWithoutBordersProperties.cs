@@ -47,12 +47,19 @@ namespace Microsoft.PowerToys.Settings.UI.Library
         public StringProperty ThemeMode { get; set; }
 
         [CmdConfigureIgnore]
+        public StringProperty Language { get; set; }
+
+        [CmdConfigureIgnore]
         [JsonConverter(typeof(BoolPropertyJsonConverter))]
         public bool UseService { get; set; }
 
         [CmdConfigureIgnore]
         [JsonConverter(typeof(BoolPropertyJsonConverter))]
         public bool RunAsAdministrator { get; set; }
+
+        [CmdConfigureIgnore]
+        [JsonConverter(typeof(BoolPropertyJsonConverter))]
+        public bool DebugMode { get; set; }
 
         [CmdConfigureIgnore]
         public BoolProperty AllowNonConsoleSessions { get; set; }
@@ -189,6 +196,7 @@ namespace Microsoft.PowerToys.Settings.UI.Library
         {
             SecurityKey = new StringProperty(string.Empty);
             ThemeMode = new StringProperty("System");
+            Language = new StringProperty("System");
             WrapMouse = true;
             ShareClipboard = true;
             TransferFile = true;
@@ -206,6 +214,7 @@ namespace Microsoft.PowerToys.Settings.UI.Library
             ShowOriginalUI = true;
             UseService = false;
             RunAsAdministrator = false;
+            DebugMode = false;
 
             DisableEasyMouseWhenForegroundWindowIsFullscreen = true;
             EasyMouseFullscreenSwitchBlockExcludedApps = new GenericProperty<HashSet<string>>(new HashSet<string>(StringComparer.OrdinalIgnoreCase));

@@ -26,14 +26,14 @@ namespace MouseWithoutBorders
             //
             // Title
             //
-            this.label1 = this.MakeLabel("配对成功！", 18F, System.Drawing.FontStyle.Bold, new System.Drawing.Rectangle(28, 140, 484, 38), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide);
+            this.label1 = this.MakeLabel("Paired Successfully!", 18F, System.Drawing.FontStyle.Bold, new System.Drawing.Rectangle(28, 140, 484, 38), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide);
             this.label1.Name = "label1";
             //
             // Summary card
             //
             this.summaryCard = this.MakeCard(new System.Drawing.Rectangle(28, 196, 484, 152), true);
             this.summaryCard.Name = "summaryCard";
-            this.label5 = this.MakeLabel("马上就能完成设置...", 10.5F, System.Drawing.FontStyle.Bold, new System.Drawing.Rectangle(20, 18, 444, 30), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Success, false, topWide, this.summaryCard);
+            this.label5 = this.MakeLabel("Almost done...", 10.5F, System.Drawing.FontStyle.Bold, new System.Drawing.Rectangle(20, 18, 444, 30), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Success, false, topWide, this.summaryCard);
             this.label5.AutoEllipsis = true;
             this.label5.Name = "label5";
             this.summaryDivider = this.MakeDivider(new System.Drawing.Rectangle(20, 58, 444, 1), this.summaryCard);
@@ -43,7 +43,7 @@ namespace MouseWithoutBorders
             //
             // Action button
             //
-            this.NextButton = this.MakeButton("下一步", FluentButtonVariant.Primary, new System.Drawing.Rectangle(28, 386, 484, 46), this.NextButtonClick, topWide, 10.5F, System.Drawing.FontStyle.Bold);
+            this.NextButton = this.MakeButton("Next", FluentButtonVariant.Primary, new System.Drawing.Rectangle(28, 386, 484, 46), this.NextButtonClick, topWide, 10.5F, System.Drawing.FontStyle.Bold);
             this.NextButton.Name = "NextButton";
             //
             // SetupPage4

@@ -51,7 +51,7 @@ namespace MouseWithoutBorders
             this.BackButton.Bounds = this.S(new System.Drawing.Rectangle(24, 12, 88, 30));
             this.BackButton.Name = "BackButton";
             this.BackButton.TabIndex = 0;
-            this.BackButton.Text = "返回";
+            this.BackButton.Text = "Back";
             this.BackButton.Variant = FluentButtonVariant.Subtle;
             this.BackButton.Visible = false;
             this.BackButton.Click += new System.EventHandler(this.BackButton_Click);

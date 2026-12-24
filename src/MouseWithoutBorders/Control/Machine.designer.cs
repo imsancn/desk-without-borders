@@ -31,7 +31,7 @@ namespace MouseWithoutBorders
         {
             this.components = new System.ComponentModel.Container();
             this.textBoxName = new System.Windows.Forms.TextBox();
-            this.toolTipHelp = new System.Windows.Forms.ToolTip(this.components);
+            this.toolTipHelp = new MouseWithoutBorders.Controls.Fluent.FluentToolTip(this.components);
             this.SuspendLayout();
             //
             // textBoxName
@@ -69,7 +69,7 @@ namespace MouseWithoutBorders
 
         private System.ComponentModel.IContainer components = null;
         private System.Windows.Forms.TextBox textBoxName;
-        private System.Windows.Forms.ToolTip toolTipHelp;
+        private MouseWithoutBorders.Controls.Fluent.FluentToolTip toolTipHelp;
         private System.Windows.Forms.ContextMenuStrip contextMenu;
     }
 }
