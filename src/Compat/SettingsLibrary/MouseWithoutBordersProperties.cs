@@ -44,6 +44,9 @@ namespace Microsoft.PowerToys.Settings.UI.Library
         public StringProperty SecurityKey { get; set; }
 
         [CmdConfigureIgnore]
+        public StringProperty ThemeMode { get; set; }
+
+        [CmdConfigureIgnore]
         [JsonConverter(typeof(BoolPropertyJsonConverter))]
         public bool UseService { get; set; }
 
@@ -185,6 +188,7 @@ namespace Microsoft.PowerToys.Settings.UI.Library
         public MouseWithoutBordersProperties()
         {
             SecurityKey = new StringProperty(string.Empty);
+            ThemeMode = new StringProperty("System");
             WrapMouse = true;
             ShareClipboard = true;
             TransferFile = true;

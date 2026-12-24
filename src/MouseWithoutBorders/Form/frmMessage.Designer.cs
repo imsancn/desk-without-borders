@@ -47,7 +47,7 @@
             this.labelTitle.Name = "labelTitle";
             this.labelTitle.Size = new System.Drawing.Size(168, 16);
             this.labelTitle.TabIndex = 0;
-            this.labelTitle.Text = "DWB (Desk without Borders)";
+            this.labelTitle.Text = "桌无界 (Desk without Borders)";
             // 
             // textExtraInfo
             // 

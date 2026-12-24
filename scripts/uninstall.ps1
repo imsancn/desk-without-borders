@@ -98,15 +98,15 @@ function Remove-EmptyDirectory {
 
 # Print mode banner
 Write-Host "==============================================" -ForegroundColor Cyan
-Write-Host "  DWB (Desk without Borders) 卸载与清理工具" -ForegroundColor Cyan
+Write-Host "  桌无界 (Desk without Borders) 卸载与清理工具" -ForegroundColor Cyan
 Write-Host "==============================================" -ForegroundColor Cyan
 
 if ($LegacyOnly) {
-    Write-Host "模式：仅清理历史版本（MouseWithoutBorders / 旧版缓存与服务），保留当前 DWB"
+    Write-Host "模式：仅清理历史版本（MouseWithoutBorders / 旧版缓存与服务），保留当前桌无界 (DWB)"
 } elseif ($KeepSettings) {
-    Write-Host "模式：清理历史版本、日志、缓存与服务，保留当前 DWB 配置文件 (settings.json)"
+    Write-Host "模式：清理历史版本、日志、缓存与服务，保留当前桌无界 (DWB) 配置文件 (settings.json)"
 } else {
-    Write-Host "模式：完整清理历史版本及当前 DWB 的配置、日志、缓存与服务"
+    Write-Host "模式：完整清理历史版本及当前桌无界 (DWB) 的配置、日志、缓存与服务"
 }
 
 if ($RemoveAppDir) {

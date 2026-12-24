@@ -31,6 +31,7 @@ using Microsoft.PowerToys.Settings.UI.Library.Utilities;
 // </history>
 using Microsoft.Win32;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Theme;
 using Settings.UI.Library.Attributes;
 
 using Lock = System.Threading.Lock;
@@ -57,6 +58,7 @@ namespace MouseWithoutBorders.Class
         private long _saveSequence;
         private long _lastWrittenSequence;
         private string _lastWrittenJson;
+        private Task _lastSaveTask = Task.CompletedTask;
 
         private MouseWithoutBordersProperties _properties;
         private MouseWithoutBordersSettings _settings;
@@ -235,6 +237,11 @@ namespace MouseWithoutBorders.Class
         {
             var last_properties = _properties;
 
+            if (settings.Properties.ThemeMode == null)
+            {
+                settings.Properties.ThemeMode = new StringProperty("System");
+            }
+
             _settings = settings;
             _properties = settings.Properties;
 
@@ -246,6 +253,12 @@ namespace MouseWithoutBorders.Class
 
             if (last_properties != null)
             {
+                string previousTheme = AppThemeModeExtensions.Normalize(last_properties.ThemeMode?.Value);
+                string nextTheme = AppThemeModeExtensions.Normalize(_properties.ThemeMode?.Value);
+                if (!string.Equals(previousTheme, nextTheme, StringComparison.Ordinal))
+                {
+                    ThemeManager.NotifySettingsReloaded(nextTheme);
+                }
                 // Same as in CheckBoxCircle_CheckedChanged
                 if (last_properties.WrapMouse != _settings.Properties.WrapMouse)
                 {
@@ -292,13 +305,96 @@ namespace MouseWithoutBorders.Class
 
         public void SaveSettings()
         {
+            SaveSettings(synchronous: false);
+        }
+
+        public void SaveSettings(bool synchronous)
+        {
             if (!Common.RunOnLogonDesktop)
             {
-                SaveSettingsToJson();
+                SaveSettingsToJson(synchronous);
             }
         }
 
-        private void SaveSettingsToJson()
+        internal void FlushPendingSaves(int timeoutMs = 2000)
+        {
+            Task pending;
+            lock (_loadingSettingsLock)
+            {
+                pending = _lastSaveTask;
+            }
+
+            if (pending == null || pending.IsCompleted)
+            {
+                return;
+            }
+
+            try
+            {
+                _ = pending.Wait(timeoutMs);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"FlushPendingSaves error: {ex.Message}");
+            }
+        }
+
+        private void WriteSnapshotWithRetry(string serializedSettings, long sequence)
+        {
+            bool saved = false;
+
+            for (int i = 0; i < 5; ++i)
+            {
+                try
+                {
+                    lock (_loadingSettingsLock)
+                    {
+                        // A newer snapshot may have finished while this task was queued or retrying.
+                        if (sequence < _lastWrittenSequence)
+                        {
+                            return;
+                        }
+
+                        var previousJson = _lastWrittenJson;
+                        _lastWrittenJson = serializedSettings;
+                        try
+                        {
+                            _settingsUtils.SaveSettings(serializedSettings, MouseWithoutBordersSettings.ModuleName);
+                            _lastWrittenSequence = sequence;
+                        }
+                        catch
+                        {
+                            _lastWrittenJson = previousJson;
+                            throw;
+                        }
+                    }
+
+                    saved = true;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    Logger.Log($"Failed to write settings (access denied): {ex.Message}");
+                    EventLogger.LogEvent($"Failed to write settings: {ex.Message}", System.Diagnostics.EventLogEntryType.Error);
+                    break;
+                }
+                catch (IOException ex)
+                {
+                    Logger.Log($"Failed to write settings (attempt {i + 1}/5): {ex.Message}");
+                    EventLogger.LogEvent($"Failed to write settings: {ex.Message}", System.Diagnostics.EventLogEntryType.Error);
+                }
+
+                if (saved)
+                {
+                    break;
+                }
+                else
+                {
+                    Thread.Sleep(500);
+                }
+            }
+        }
+
+        private void SaveSettingsToJson(bool synchronous = false)
         {
             string serializedSettings;
             long sequence;
@@ -317,57 +413,22 @@ namespace MouseWithoutBorders.Class
                 sequence = ++_saveSequence;
             }
 
-            _ = Task.Factory.StartNew(
-                () =>
+            if (synchronous)
             {
-                bool saved = false;
+                WriteSnapshotWithRetry(serializedSettings, sequence);
+                return;
+            }
 
-                for (int i = 0; i < 5; ++i)
-                {
-                    try
-                    {
-                        lock (_loadingSettingsLock)
-                        {
-                            // A newer snapshot may have finished while this task was queued or retrying.
-                            if (sequence < _lastWrittenSequence)
-                            {
-                                return;
-                            }
-
-                            var previousJson = _lastWrittenJson;
-                            _lastWrittenJson = serializedSettings;
-                            try
-                            {
-                                _settingsUtils.SaveSettings(serializedSettings, MouseWithoutBordersSettings.ModuleName);
-                                _lastWrittenSequence = sequence;
-                            }
-                            catch
-                            {
-                                _lastWrittenJson = previousJson;
-                                throw;
-                            }
-                        }
-
-                        saved = true;
-                    }
-                    catch (IOException ex)
-                    {
-                        EventLogger.LogEvent($"Failed to write settings: {ex.Message}", System.Diagnostics.EventLogEntryType.Error);
-                    }
-
-                    if (saved)
-                    {
-                        break;
-                    }
-                    else
-                    {
-                        Thread.Sleep(500);
-                    }
-                }
-            },
+            Task saveTask = Task.Factory.StartNew(
+                () => WriteSnapshotWithRetry(serializedSettings, sequence),
                 System.Threading.CancellationToken.None,
                 TaskCreationOptions.None,
                 _saveScheduler);
+
+            lock (_loadingSettingsLock)
+            {
+                _lastSaveTask = saveTask;
+            }
         }
 
         internal Settings(IPairingKeyCodec pairingKeyCodec)
@@ -404,6 +465,34 @@ namespace MouseWithoutBorders.Class
         }
 
         internal string Username { get; set; }
+
+        internal string ThemeMode
+        {
+            get
+            {
+                lock (_loadingSettingsLock)
+                {
+                    return AppThemeModeExtensions.Normalize(_properties?.ThemeMode?.Value);
+                }
+            }
+
+            set
+            {
+                string normalized = AppThemeModeExtensions.Normalize(value);
+                lock (_loadingSettingsLock)
+                {
+                    string current = AppThemeModeExtensions.Normalize(_properties?.ThemeMode?.Value);
+                    if (!string.Equals(current, normalized, StringComparison.Ordinal))
+                    {
+                        _properties.ThemeMode = new StringProperty(normalized);
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
+                }
+            }
+        }
 
         internal bool IsMyKeyRandom { get; set; }
 
@@ -485,7 +574,14 @@ namespace MouseWithoutBorders.Class
 
                 lock (_loadingSettingsLock)
                 {
-                    _properties.ShareClipboard = value;
+                    if (_properties.ShareClipboard != value)
+                    {
+                        _properties.ShareClipboard = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }
@@ -516,7 +612,17 @@ namespace MouseWithoutBorders.Class
                     return;
                 }
 
-                _properties.TransferFile = value;
+                lock (_loadingSettingsLock)
+                {
+                    if (_properties.TransferFile != value)
+                    {
+                        _properties.TransferFile = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
+                }
             }
         }
 
@@ -608,7 +714,14 @@ namespace MouseWithoutBorders.Class
             {
                 lock (_loadingSettingsLock)
                 {
-                    _properties.BlockMouseAtScreenCorners = value;
+                    if (_properties.BlockMouseAtScreenCorners != value)
+                    {
+                        _properties.BlockMouseAtScreenCorners = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }
@@ -847,7 +960,14 @@ namespace MouseWithoutBorders.Class
             {
                 lock (_loadingSettingsLock)
                 {
-                    _properties.HideMouseAtScreenEdge = value;
+                    if (_properties.HideMouseAtScreenEdge != value)
+                    {
+                        _properties.HideMouseAtScreenEdge = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }
@@ -876,7 +996,14 @@ namespace MouseWithoutBorders.Class
 
                 lock (_loadingSettingsLock)
                 {
-                    _properties.BlockScreenSaverOnOtherMachines = value;
+                    if (_properties.BlockScreenSaverOnOtherMachines != value)
+                    {
+                        _properties.BlockScreenSaverOnOtherMachines = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }
@@ -899,7 +1026,14 @@ namespace MouseWithoutBorders.Class
             {
                 lock (_loadingSettingsLock)
                 {
-                    _properties.MoveMouseRelatively = value;
+                    if (_properties.MoveMouseRelatively != value)
+                    {
+                        _properties.MoveMouseRelatively = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }
@@ -1027,7 +1161,14 @@ namespace MouseWithoutBorders.Class
             {
                 lock (_loadingSettingsLock)
                 {
-                    _properties.HotKeySwitchMachine.Value = value;
+                    if (_properties.HotKeySwitchMachine.Value != value)
+                    {
+                        _properties.HotKeySwitchMachine.Value = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }
@@ -1153,7 +1294,14 @@ namespace MouseWithoutBorders.Class
             {
                 lock (_loadingSettingsLock)
                 {
-                    _properties.DrawMouseCursor = value;
+                    if (_properties.DrawMouseCursor != value)
+                    {
+                        _properties.DrawMouseCursor = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }
@@ -1206,7 +1354,14 @@ namespace MouseWithoutBorders.Class
 
                 lock (_loadingSettingsLock)
                 {
-                    _properties.ValidateRemoteMachineIP = value;
+                    if (_properties.ValidateRemoteMachineIP != value)
+                    {
+                        _properties.ValidateRemoteMachineIP = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }
@@ -1243,7 +1398,14 @@ namespace MouseWithoutBorders.Class
 
                 lock (_loadingSettingsLock)
                 {
-                    _properties.SameSubnetOnly = value;
+                    if (_properties.SameSubnetOnly != value)
+                    {
+                        _properties.SameSubnetOnly = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }
@@ -1276,7 +1438,15 @@ namespace MouseWithoutBorders.Class
 
                 lock (_loadingSettingsLock)
                 {
-                    _properties.Name2IP.Value = value;
+                    string normalized = value ?? string.Empty;
+                    if (!string.Equals(_properties.Name2IP.Value, normalized, StringComparison.Ordinal))
+                    {
+                        _properties.Name2IP.Value = normalized;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }
@@ -1400,7 +1570,14 @@ namespace MouseWithoutBorders.Class
             {
                 lock (_loadingSettingsLock)
                 {
-                    _properties.ShowClipboardAndNetworkStatusMessages = value;
+                    if (_properties.ShowClipboardAndNetworkStatusMessages != value)
+                    {
+                        _properties.ShowClipboardAndNetworkStatusMessages = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }

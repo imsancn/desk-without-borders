@@ -452,7 +452,7 @@ internal static class PairingProtocol
             await ReadExactWithTimeoutAsync(stream, versionBuf, HandshakeTimeoutMs, cancellationToken).ConfigureAwait(false);
             if (versionBuf[0] != ProtocolVersion)
             {
-                await SendErrorServerHelloAsync(stream, "UnsupportedVersion", "配对协议版本不兼容，请将两台电脑更新到同一版本的 DWB。", cancellationToken).ConfigureAwait(false);
+                await SendErrorServerHelloAsync(stream, "UnsupportedVersion", "配对协议版本不兼容，请将两台电脑更新到同一版本的桌无界。", cancellationToken).ConfigureAwait(false);
                 return Failure(PairingOutcome.ProtocolError, "配对协议版本不兼容。");
             }
 

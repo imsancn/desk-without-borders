@@ -1,4 +1,6 @@
-﻿namespace MouseWithoutBorders
+﻿using MouseWithoutBorders.Theme;
+
+namespace MouseWithoutBorders
 {
     partial class SettingsForm
     {
@@ -13,11 +15,23 @@
         /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
+            if (disposing)
+            {
+                ThemeManager.ThemeChanged -= OnThemeChanged;
+            }
+
             if (disposing && (components != null))
             {
                 components.Dispose();
             }
+
             base.Dispose(disposing);
+
+            if (disposing)
+            {
+                _appIcon?.Dispose();
+                _appIcon = null;
+            }
         }
 
         #region Windows Form Designer generated code
@@ -29,67 +43,55 @@
         private void InitializeComponent()
         {
             this.components = new System.ComponentModel.Container();
-            System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(SettingsForm));
-            this.closeWindowButton = new MouseWithoutBorders.ImageButton();
+            this._header = new WizardHeader();
             this.contentPanel = new System.Windows.Forms.Panel();
             this.toolTipManual = new System.Windows.Forms.ToolTip(this.components);
-            ((System.ComponentModel.ISupportInitialize)(this.closeWindowButton)).BeginInit();
             this.SuspendLayout();
-            // 
-            // closeWindowButton
-            // 
-            this.closeWindowButton.BackColor = System.Drawing.Color.Transparent;
-            this.closeWindowButton.DisabledImage = null;
-            this.closeWindowButton.DownImage = global::MouseWithoutBorders.Properties.Images.close_window_click;
-            this.closeWindowButton.HoverImage = global::MouseWithoutBorders.Properties.Images.close_window_hover;
-            this.closeWindowButton.Location = new System.Drawing.Point(454, 6);
-            this.closeWindowButton.Name = "closeWindowButton";
-            this.closeWindowButton.NormalImage = null;
-            this.closeWindowButton.Size = new System.Drawing.Size(16, 16);
-            this.closeWindowButton.TabIndex = 1;
-            this.closeWindowButton.TabStop = false;
-            this.closeWindowButton.Click += new System.EventHandler(this.CloseWindowButtonClick);
-            // 
+            //
+            // _header
+            //
+            this._header.Dock = System.Windows.Forms.DockStyle.Top;
+            this._header.Name = "_header";
+            this._header.Size = new System.Drawing.Size(540, 88);
+            this._header.TabIndex = 1;
+            //
             // contentPanel
-            // 
-            this.contentPanel.BackColor = System.Drawing.Color.Transparent;
-            this.contentPanel.Location = new System.Drawing.Point(12, 26);
+            //
+            this.contentPanel.BackColor = ThemeManager.Current.WindowBg;
+            this.contentPanel.Dock = System.Windows.Forms.DockStyle.Fill;
             this.contentPanel.Name = "contentPanel";
-            this.contentPanel.Size = new System.Drawing.Size(453, 438);
-            this.contentPanel.TabIndex = 2;
-            this.contentPanel.Visible = false;
-            // 
+            this.contentPanel.TabIndex = 0;
+            //
             // toolTipManual
-            // 
-            this.toolTipManual.ToolTipTitle = "Microsoft® Visual Studio® 2010";
-            // 
+            //
+            this.toolTipManual.ToolTipTitle = "桌无界";
+            //
             // SettingsForm
-            // 
-            this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
-            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.BackgroundImage = global::MouseWithoutBorders.Properties.Images.dialog_background;
-            this.BackgroundImageLayout = System.Windows.Forms.ImageLayout.Stretch;
-            this.ClientSize = new System.Drawing.Size(477, 476);
-            this.Controls.Add(this.closeWindowButton);
+            //
+            this._appIcon = DwbIconFactory.CreateAppIcon();
+            this.AutoScaleDimensions = new System.Drawing.SizeF(96F, 96F);
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi;
+            this.BackColor = ThemeManager.Current.WindowBg;
+            this.ClientSize = new System.Drawing.Size(540, 560);
             this.Controls.Add(this.contentPanel);
+            this.Controls.Add(this._header);
             this.DoubleBuffered = true;
-            this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
-            this.Icon = ((System.Drawing.Icon)(resources.GetObject("$this.Icon")));
+            this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedSingle;
+            this.Icon = this._appIcon;
+            this.MaximizeBox = false;
+            this.MinimizeBox = true;
             this.Name = "SettingsForm";
-            this.SizeGripStyle = System.Windows.Forms.SizeGripStyle.Hide;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "DWB - 配置向导";
+            this.Text = "桌无界 - 快速配对向导";
             this.TopMost = true;
-            this.TransparencyKey = System.Drawing.Color.Magenta;
-            ((System.ComponentModel.ISupportInitialize)(this.closeWindowButton)).EndInit();
             this.ResumeLayout(false);
-
         }
 
         #endregion
 
-        private ImageButton closeWindowButton;
+        private WizardHeader _header;
         private System.Windows.Forms.Panel contentPanel;
         private System.Windows.Forms.ToolTip toolTipManual;
+        private System.Drawing.Icon _appIcon;
     }
 }

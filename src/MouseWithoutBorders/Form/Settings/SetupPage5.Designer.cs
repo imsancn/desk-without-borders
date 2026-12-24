@@ -1,163 +1,62 @@
-using System.Windows.Forms;
+using MouseWithoutBorders.Controls.Fluent;
 
 namespace MouseWithoutBorders
 {
     partial class SetupPage5
     {
         /// <summary>
-        /// Required designer variable.
-        /// </summary>
-        private System.ComponentModel.IContainer components = null;
-
-        /// <summary>
-        /// Clean up any resources being used.
-        /// </summary>
-        /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing && (components != null))
-            {
-                components.Dispose();
-            }
-            base.Dispose(disposing);
-        }
-
-        #region Component Designer generated code
-
-        /// <summary>
         /// Required method for Designer support - do not modify
         /// the contents of this method with the code editor.
         /// </summary>
         private void InitializeComponent()
         {
-            this.pictureBox1 = new System.Windows.Forms.PictureBox();
-            this.label3 = new System.Windows.Forms.Label();
-            this.panel1 = new System.Windows.Forms.Panel();
-            this.label2 = new System.Windows.Forms.Label();
-            this.panel2 = new System.Windows.Forms.Panel();
-            this.label1 = new System.Windows.Forms.Label();
-            this.DoneButton = new MouseWithoutBorders.ImageButton();
-            ((System.ComponentModel.ISupportInitialize)(this.pictureBox1)).BeginInit();
-            ((System.ComponentModel.ISupportInitialize)(this.DoneButton)).BeginInit();
+            const System.Windows.Forms.AnchorStyles topWide = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
+
             this.SuspendLayout();
             //
-            // pictureBox1
+            // Success badge
             //
-            this.pictureBox1.Image = global::MouseWithoutBorders.Properties.Images.Mouse;
-            this.pictureBox1.Location = new System.Drawing.Point(206, 36);
-            this.pictureBox1.Margin = new System.Windows.Forms.Padding(0);
-            this.pictureBox1.Name = "pictureBox1";
-            this.pictureBox1.Size = new System.Drawing.Size(41, 36);
-            this.pictureBox1.TabIndex = 25;
-            this.pictureBox1.TabStop = false;
+            this.successBadge = new WizardSuccessBadge
+            {
+                Name = "successBadge",
+                Bounds = this.S(new System.Drawing.Rectangle(222, 28, 96, 96)),
+                Anchor = System.Windows.Forms.AnchorStyles.Top,
+            };
+            this.Controls.Add(this.successBadge);
             //
-            // panel1
+            // Title
             //
-            this.panel1.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left)
-                        | System.Windows.Forms.AnchorStyles.Right)));
-            this.panel1.BackColor = System.Drawing.Color.White;
-            this.panel1.Location = new System.Drawing.Point(36, 88);
-            this.panel1.Name = "panel1";
-            this.panel1.Size = new System.Drawing.Size(381, 1);
-            this.panel1.TabIndex = 20;
+            this.titleLabel = this.MakeLabel("设置已完成", 18F, System.Drawing.FontStyle.Bold, new System.Drawing.Rectangle(28, 140, 484, 38), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide);
+            this.titleLabel.Name = "titleLabel";
             //
-            // label1
+            // Summary card
             //
-            this.label1.Font = new System.Drawing.Font("Microsoft YaHei UI", 24F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.label1.ForeColor = System.Drawing.Color.White;
-            this.label1.Location = new System.Drawing.Point(56, 98);
-            this.label1.Name = "label1";
-            this.label1.Size = new System.Drawing.Size(341, 96);
-            this.label1.TabIndex = 19;
-            this.label1.Text = "全部完成！\r\n配对成功";
-            this.label1.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
-            //
-            // panel2
-            //
-            this.panel2.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left)
-                        | System.Windows.Forms.AnchorStyles.Right)));
-            this.panel2.BackColor = System.Drawing.Color.White;
-            this.panel2.Location = new System.Drawing.Point(36, 204);
-            this.panel2.Name = "panel2";
-            this.panel2.Size = new System.Drawing.Size(381, 1);
-            this.panel2.TabIndex = 18;
-            //
-            // label2
-            //
-            this.label2.Font = new System.Drawing.Font("Microsoft YaHei UI", 9.5F);
-            this.label2.ForeColor = System.Drawing.Color.White;
-            this.label2.Location = new System.Drawing.Point(36, 222);
+            this.summaryCard = this.MakeCard(new System.Drawing.Rectangle(28, 196, 484, 152), true);
+            this.summaryCard.Name = "summaryCard";
+            this.label2 = this.MakeLabel(string.Empty, 9.5F, System.Drawing.FontStyle.Regular, new System.Drawing.Rectangle(22, 16, 440, 74), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide, this.summaryCard);
             this.label2.Name = "label2";
-            this.label2.Size = new System.Drawing.Size(381, 68);
-            this.label2.TabIndex = 22;
-            this.label2.Text = "您可以随时通过右下角系统托盘图标重新打开 DWB 设置。";
-            this.label2.TextAlign = System.Drawing.ContentAlignment.TopCenter;
+            this.summaryDivider = this.MakeDivider(new System.Drawing.Rectangle(20, 96, 444, 1), this.summaryCard);
+            this.summaryDivider.Name = "summaryDivider";
+            this.tipLabel = this.MakeLabel("提示：可随时从系统托盘图标打开主控制中心或重新运行配对向导", 8.5F, System.Drawing.FontStyle.Regular, new System.Drawing.Rectangle(20, 106, 444, 34), System.Drawing.ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide, this.summaryCard);
+            this.tipLabel.Name = "tipLabel";
             //
-            // label3
+            // Action button
             //
-            this.label3.Font = new System.Drawing.Font("Microsoft YaHei UI", 12F, System.Drawing.FontStyle.Bold);
-            this.label3.ForeColor = System.Drawing.Color.White;
-            this.label3.Location = new System.Drawing.Point(36, 298);
-            this.label3.Name = "label3";
-            this.label3.Size = new System.Drawing.Size(381, 28);
-            this.label3.TabIndex = 24;
-            this.label3.Text = "祝您使用愉快！";
-            this.label3.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
-            //
-            // DoneButton
-            //
-            this.DoneButton.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.DoneButton.DisabledImage = null;
-            this.DoneButton.DownImage = global::MouseWithoutBorders.Properties.Images.done_button_click;
-            this.DoneButton.HoverImage = global::MouseWithoutBorders.Properties.Images.done_button_hover;
-            this.DoneButton.Image = global::MouseWithoutBorders.Properties.Images.done_button_normal;
-            this.DoneButton.Location = new System.Drawing.Point(166, 362);
+            this.DoneButton = this.MakeButton("完成并进入主控制中心", FluentButtonVariant.Success, new System.Drawing.Rectangle(28, 386, 484, 46), this.DoneButtonClick, topWide, 10.5F, System.Drawing.FontStyle.Bold);
             this.DoneButton.Name = "DoneButton";
-            this.DoneButton.NormalImage = global::MouseWithoutBorders.Properties.Images.done_button_normal;
-            this.DoneButton.OverlayBackColor = System.Drawing.Color.FromArgb(16, 137, 62);
-            this.DoneButton.OverlayText = "完成";
-            this.DoneButton.Size = new System.Drawing.Size(120, 44);
-            this.DoneButton.TabIndex = 26;
-            this.DoneButton.TabStop = false;
-            this.DoneButton.Click += new System.EventHandler(this.DoneButtonClick);
             //
             // SetupPage5
             //
-            this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
-            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.BackColor = System.Drawing.Color.DodgerBlue;
-            this.Controls.Add(this.DoneButton);
-            this.Controls.Add(this.panel1);
-            this.Controls.Add(this.label1);
-            this.Controls.Add(this.pictureBox1);
-            this.Controls.Add(this.label3);
-            this.Controls.Add(this.label2);
-            this.Controls.Add(this.panel2);
-            this.DoubleBuffered = true;
             this.Name = "SetupPage5";
-            this.Size = new System.Drawing.Size(453, 438);
-            this.Controls.SetChildIndex(this.panel2, 0);
-            this.Controls.SetChildIndex(this.label2, 0);
-            this.Controls.SetChildIndex(this.label3, 0);
-            this.Controls.SetChildIndex(this.pictureBox1, 0);
-            this.Controls.SetChildIndex(this.label1, 0);
-            this.Controls.SetChildIndex(this.panel1, 0);
-            this.Controls.SetChildIndex(this.DoneButton, 0);
-            ((System.ComponentModel.ISupportInitialize)(this.pictureBox1)).EndInit();
-            ((System.ComponentModel.ISupportInitialize)(this.DoneButton)).EndInit();
             this.ResumeLayout(false);
-
         }
 
-        #endregion
-
-        private System.Windows.Forms.PictureBox pictureBox1;
-        private System.Windows.Forms.Label label3;
-        private System.Windows.Forms.Panel panel1;
+        private WizardSuccessBadge successBadge;
+        private System.Windows.Forms.Label titleLabel;
+        private FluentCard summaryCard;
         private System.Windows.Forms.Label label2;
-        private System.Windows.Forms.Panel panel2;
-        private System.Windows.Forms.Label label1;
-        private ImageButton DoneButton;
-
+        private System.Windows.Forms.Panel summaryDivider;
+        private System.Windows.Forms.Label tipLabel;
+        private FluentButton DoneButton;
     }
 }

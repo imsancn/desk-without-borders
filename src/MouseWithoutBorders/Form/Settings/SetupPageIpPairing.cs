@@ -9,7 +9,9 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 using MouseWithoutBorders.Class;
+using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
 {
@@ -19,11 +21,12 @@ namespace MouseWithoutBorders
         private readonly string _targetHost;
         private readonly Label _titleLabel;
         private readonly Label _targetLabel;
-        private readonly Label _codeCaptionLabel;
-        private readonly Label _codeLabel;
-        private readonly Label _countdownLabel;
+        private readonly FluentCard _pillCard;
+        private readonly Label _pillLabel;
+        private readonly FluentVerificationCodeBox _codeBox;
+        private readonly FluentCard _statusCard;
         private readonly Label _statusLabel;
-        private readonly ImageButton _actionButton;
+        private readonly FluentButton _actionButton;
         private readonly System.Windows.Forms.Timer _countdownTimer;
         private readonly System.Windows.Forms.Timer _connectPollTimer;
 
@@ -33,121 +36,62 @@ namespace MouseWithoutBorders
         private string _pairedPeerName;
         private bool _isRunning;
         private bool _transitioned;
+        private CodeState _codeState = CodeState.Handshake;
+
+        private enum CodeState
+        {
+            Handshake,
+            Waiting,
+            Success,
+            Error,
+        }
+
+        internal override int WizardStepIndex => 2;
 
         public SetupPageIpPairing(string targetHost)
         {
             _targetHost = (targetHost ?? string.Empty).Trim();
 
             SuspendLayout();
-            BackColor = Color.DodgerBlue;
-            DoubleBuffered = true;
             Name = "SetupPageIpPairing";
-            Size = new Size(453, 438);
             BackButtonVisible = true;
 
-            _titleLabel = new Label
+            const AnchorStyles topWide = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            // Right-aligned security pill on the same row as the back button.
+            _pillCard = MakeCard(new Rectangle(276, 14, 236, 26), subSurface: true, cornerRadius: 13f, anchor: AnchorStyles.Top | AnchorStyles.Right);
+            _pillCard.Name = "pillCard";
+            _pillLabel = MakeLabel("ECDH P-256 + AES-256-GCM", 8F, FontStyle.Bold, new Rectangle(0, 0, 236, 26), ContentAlignment.MiddleCenter, WizardLabelRole.Success, true, topWide, _pillCard);
+            _pillLabel.Name = "pillLabel";
+            SetBanner(_pillCard, _pillLabel, WizardBannerKind.Success);
+
+            _titleLabel = MakeLabel("正在发起配对", 17F, FontStyle.Bold, new Rectangle(0, 52, 540, 36), ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide);
+            _titleLabel.Name = "titleLabel";
+
+            _targetLabel = MakeLabel($"目标电脑：{_targetHost}", 9.25F, FontStyle.Regular, new Rectangle(28, 90, 484, 22), ContentAlignment.MiddleCenter, WizardLabelRole.Muted, false, topWide);
+            _targetLabel.Name = "targetLabel";
+            _targetLabel.AutoEllipsis = true;
+
+            _codeBox = new FluentVerificationCodeBox
             {
-                Font = new Font("Microsoft YaHei UI", 19F, FontStyle.Bold),
-                ForeColor = Color.White,
-                Location = new Point(68, 16),
-                Size = new Size(317, 40),
-                Text = "正在发起配对",
-                TextAlign = ContentAlignment.MiddleCenter,
+                Name = "codeBox",
+                Bounds = S(new Rectangle(28, 126, 484, 150)),
+                Anchor = topWide,
+                ShowBadge = false,
+                CaptionText = "正在建立安全握手...",
+                CodeText = "··· ···",
+                StatusText = string.Empty,
             };
+            Controls.Add(_codeBox);
 
-            _targetLabel = new Label
-            {
-                Font = new Font("Microsoft YaHei UI", 9.75F),
-                ForeColor = Color.FromArgb(225, 242, 255),
-                Location = new Point(30, 58),
-                Size = new Size(393, 24),
-                Text = $"目标电脑：{_targetHost}",
-                TextAlign = ContentAlignment.MiddleCenter,
-            };
+            _statusCard = MakeCard(new Rectangle(28, 292, 484, 84), subSurface: true);
+            _statusCard.Name = "statusCard";
+            _statusLabel = MakeLabel($"正在连接「{_targetHost}」...", 9.5F, FontStyle.Regular, new Rectangle(16, 8, 452, 68), ContentAlignment.MiddleCenter, WizardLabelRole.Text, false, topWide, _statusCard);
+            _statusLabel.Name = "statusLabel";
+            SetBanner(_statusCard, _statusLabel, WizardBannerKind.Info);
 
-            var divider = new Panel
-            {
-                BackColor = Color.White,
-                Location = new Point(30, 90),
-                Size = new Size(393, 1),
-            };
-
-            var codePanel = new Panel
-            {
-                BackColor = Color.White,
-                BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(36, 114),
-                Size = new Size(381, 134),
-            };
-
-            _codeCaptionLabel = new Label
-            {
-                Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold),
-                ForeColor = Color.FromArgb(75, 96, 124),
-                Location = new Point(12, 14),
-                Size = new Size(355, 22),
-                Text = "正在建立安全握手...",
-                TextAlign = ContentAlignment.MiddleCenter,
-            };
-
-            _codeLabel = new Label
-            {
-                Font = new Font("Consolas", 26F, FontStyle.Bold),
-                ForeColor = Color.FromArgb(0, 103, 192),
-                Location = new Point(12, 42),
-                Size = new Size(355, 52),
-                Text = "··· ···",
-                TextAlign = ContentAlignment.MiddleCenter,
-            };
-
-            _countdownLabel = new Label
-            {
-                Font = new Font("Microsoft YaHei UI", 8.75F),
-                ForeColor = Color.FromArgb(100, 118, 140),
-                Location = new Point(12, 98),
-                Size = new Size(355, 22),
-                Text = string.Empty,
-                TextAlign = ContentAlignment.MiddleCenter,
-            };
-
-            codePanel.Controls.Add(_codeCaptionLabel);
-            codePanel.Controls.Add(_codeLabel);
-            codePanel.Controls.Add(_countdownLabel);
-
-            _statusLabel = new Label
-            {
-                Font = new Font("Microsoft YaHei UI", 9.25F),
-                ForeColor = Color.White,
-                Location = new Point(30, 266),
-                Size = new Size(393, 74),
-                Text = $"正在连接「{_targetHost}」...",
-                TextAlign = ContentAlignment.MiddleCenter,
-            };
-
-            _actionButton = new ImageButton
-            {
-                Cursor = Cursors.Hand,
-                Location = new Point(116, 358),
-                Size = new Size(220, 44),
-                OverlayBackColor = Color.FromArgb(0, 90, 158),
-                OverlayText = "取消配对",
-                TabStop = false,
-            };
-            _actionButton.Click += ActionButtonClick;
-
-            Controls.Add(_actionButton);
-            Controls.Add(_statusLabel);
-            Controls.Add(codePanel);
-            Controls.Add(divider);
-            Controls.Add(_targetLabel);
-            Controls.Add(_titleLabel);
-
-            Controls.SetChildIndex(_titleLabel, 0);
-            Controls.SetChildIndex(_targetLabel, 0);
-            Controls.SetChildIndex(divider, 0);
-            Controls.SetChildIndex(codePanel, 0);
-            Controls.SetChildIndex(_statusLabel, 0);
-            Controls.SetChildIndex(_actionButton, 0);
+            _actionButton = MakeButton("取消配对", FluentButtonVariant.Secondary, new Rectangle(28, 396, 484, 46), ActionButtonClick, topWide, 10.5F, FontStyle.Bold);
+            _actionButton.Name = "actionButton";
 
             _countdownTimer = new System.Windows.Forms.Timer { Interval = 1000 };
             _countdownTimer.Tick += CountdownTimerTick;
@@ -156,6 +100,12 @@ namespace MouseWithoutBorders
             _connectPollTimer.Tick += ConnectPollTimerTick;
 
             ResumeLayout(false);
+        }
+
+        internal override void ApplyTheme(ThemePalette palette)
+        {
+            base.ApplyTheme(palette);
+            RefreshCodeColor();
         }
 
         protected override SettingsFormPage CreateBackPage()
@@ -178,6 +128,40 @@ namespace MouseWithoutBorders
             _connectPollTimer?.Stop();
             _connectPollTimer?.Dispose();
             base.OnPageClosing();
+        }
+
+        private static string FormatCode(string code)
+        {
+            string trimmed = (code ?? string.Empty).Trim();
+            if (trimmed.Length == 6 && trimmed.IndexOf(' ') < 0)
+            {
+                return trimmed.Substring(0, 3) + " " + trimmed.Substring(3);
+            }
+
+            return trimmed;
+        }
+
+        private void SetCodeState(CodeState state)
+        {
+            _codeState = state;
+            RefreshCodeColor();
+        }
+
+        private void RefreshCodeColor()
+        {
+            ThemePalette p = Palette;
+            _codeBox.CodeColorOverride = _codeState switch
+            {
+                CodeState.Success => p.Success,
+                CodeState.Error => p.Error,
+                _ => (Color?)null,
+            };
+        }
+
+        private void SetStatus(string text, WizardBannerKind kind)
+        {
+            _statusLabel.Text = text;
+            SetBanner(_statusCard, _statusLabel, kind);
         }
 
         private void CancelPairing()
@@ -227,14 +211,13 @@ namespace MouseWithoutBorders
             _isRunning = true;
 
             _titleLabel.Text = "正在发起配对";
-            _codeCaptionLabel.Text = "正在建立安全握手...";
-            _codeLabel.ForeColor = Color.FromArgb(0, 103, 192);
-            _codeLabel.Text = "··· ···";
-            _countdownLabel.Text = string.Empty;
-            _statusLabel.ForeColor = Color.White;
-            _statusLabel.Text = $"正在连接「{_targetHost}」...";
-            _actionButton.OverlayBackColor = Color.FromArgb(0, 90, 158);
-            _actionButton.OverlayText = "取消配对";
+            _codeBox.CaptionText = "正在建立安全握手...";
+            _codeBox.CodeText = "··· ···";
+            _codeBox.StatusText = string.Empty;
+            SetCodeState(CodeState.Handshake);
+            SetStatus($"正在连接「{_targetHost}」...", WizardBannerKind.Info);
+            _actionButton.Variant = FluentButtonVariant.Secondary;
+            _actionButton.Text = "取消配对";
 
             _ = Task.Run(async () =>
             {
@@ -244,8 +227,7 @@ namespace MouseWithoutBorders
                     {
                         if (!_transitioned && _isRunning)
                         {
-                            _statusLabel.ForeColor = Color.White;
-                            _statusLabel.Text = status;
+                            SetStatus(status, WizardBannerKind.Info);
                         }
                     }),
                     challenge => RunOnUi(() => OnChallengeReady(challenge)),
@@ -264,13 +246,12 @@ namespace MouseWithoutBorders
 
             _titleLabel.Text = "等待对方确认";
             _targetLabel.Text = $"对方电脑：{challenge.PeerMachineName}（{challenge.PeerIp}）";
-            _codeCaptionLabel.Text = "配对验证码（请确认对方屏幕显示相同数字）";
-            _codeLabel.ForeColor = Color.FromArgb(0, 103, 192);
-            _codeLabel.Text = challenge.VerificationCode;
+            _codeBox.CaptionText = "配对验证码（请确认对方屏幕显示相同数字）";
+            _codeBox.CodeText = FormatCode(challenge.VerificationCode);
+            SetCodeState(CodeState.Waiting);
             _secondsRemaining = ConfirmCountdownSeconds;
-            _countdownLabel.Text = $"等待对方点击「同意配对」（剩余 {_secondsRemaining}s）";
-            _statusLabel.ForeColor = Color.White;
-            _statusLabel.Text = $"请在对方电脑「{challenge.PeerMachineName}」上核对验证码并点击「同意配对」。";
+            _codeBox.StatusText = $"等待对方点击「同意配对」（剩余 {_secondsRemaining}s）";
+            SetStatus($"请在对方电脑「{challenge.PeerMachineName}」上核对验证码并点击「同意配对」。", WizardBannerKind.Info);
             _countdownTimer.Start();
         }
 
@@ -285,11 +266,11 @@ namespace MouseWithoutBorders
             _secondsRemaining--;
             if (_secondsRemaining > 0)
             {
-                _countdownLabel.Text = $"等待对方点击「同意配对」（剩余 {_secondsRemaining}s）";
+                _codeBox.StatusText = $"等待对方点击「同意配对」（剩余 {_secondsRemaining}s）";
             }
             else
             {
-                _countdownLabel.Text = "等待超时...";
+                _codeBox.StatusText = "等待超时...";
                 _countdownTimer.Stop();
             }
         }
@@ -306,12 +287,11 @@ namespace MouseWithoutBorders
             {
                 _pairedPeerName = result.PeerMachineName;
                 _titleLabel.Text = "对方已确认";
-                _codeCaptionLabel.Text = "安全密钥同步完成";
-                _codeLabel.ForeColor = Color.FromArgb(16, 137, 62);
-                _codeLabel.Text = "✓";
-                _countdownLabel.Text = string.Empty;
-                _statusLabel.ForeColor = Color.FromArgb(215, 255, 215);
-                _statusLabel.Text = $"对方已确认，正在与「{_pairedPeerName}」建立加密连接...";
+                _codeBox.CaptionText = "安全密钥同步完成";
+                _codeBox.CodeText = "✓";
+                _codeBox.StatusText = string.Empty;
+                SetCodeState(CodeState.Success);
+                SetStatus($"对方已确认，正在与「{_pairedPeerName}」建立加密连接...", WizardBannerKind.Success);
                 _actionButton.Enabled = false;
 
                 if (Common.MatrixForm != null && !Common.MatrixForm.IsDisposed)
@@ -354,16 +334,17 @@ namespace MouseWithoutBorders
             }
 
             _titleLabel.Text = "配对未完成";
-            _codeCaptionLabel.Text = "配对失败";
-            _codeLabel.ForeColor = Color.FromArgb(196, 43, 28);
-            _codeLabel.Text = "✕";
-            _countdownLabel.Text = string.Empty;
-            _statusLabel.ForeColor = Color.FromArgb(255, 244, 150);
-            _statusLabel.Text = string.IsNullOrWhiteSpace(result.ErrorMessage)
-                ? "配对失败，请确认两台电脑均已运行 DWB 后重试。"
-                : result.ErrorMessage;
-            _actionButton.OverlayBackColor = Color.FromArgb(16, 137, 62);
-            _actionButton.OverlayText = "重新发起配对";
+            _codeBox.CaptionText = "配对失败";
+            _codeBox.CodeText = "✕";
+            _codeBox.StatusText = string.Empty;
+            SetCodeState(CodeState.Error);
+            SetStatus(
+                string.IsNullOrWhiteSpace(result.ErrorMessage)
+                    ? "配对失败，请确认两台电脑均已运行桌无界后重试。"
+                    : result.ErrorMessage,
+                WizardBannerKind.Error);
+            _actionButton.Variant = FluentButtonVariant.Success;
+            _actionButton.Text = "重新发起配对";
         }
 
         private void ConnectPollTimerTick(object sender, EventArgs e)

@@ -333,11 +333,21 @@ namespace MouseWithoutBorders.Class
             if (updatedList)
             {
                 Setting.Values.Name2IP = string.Join(Separator[0], lines);
+                Setting.Values.Changed = true;
                 if (saveImmediately)
                 {
-                    Setting.Values.SaveSettings();
+                    Setting.Values.SaveSettings(synchronous: false);
                 }
             }
+        }
+
+        private static bool IsUsableLanIPv4(IPAddress address)
+        {
+            var normalized = NormalizeAddress(address);
+            return normalized != null &&
+                normalized.AddressFamily == AddressFamily.InterNetwork &&
+                !IPAddress.IsLoopback(normalized) &&
+                !normalized.ToString().StartsWith("169.254.", StringComparison.Ordinal);
         }
 
         private static void PromoteDirectIpPeer(string ipEntry, string remoteMachine, IPAddress connectedIp, ID remoteId)
@@ -1061,7 +1071,12 @@ namespace MouseWithoutBorders.Class
                 return;
             }
 
-            string machineName = GetMachineNameFromSocket(s);
+            string machineName = Common.GetRemoteStringIP(s);
+            if (string.IsNullOrWhiteSpace(machineName))
+            {
+                machineName = (s.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "unknown";
+            }
+
             Logger.Log($"New connection from client: [{Logger.MaskName(machineName)}].");
             TcpSk tcp = AddTcpSocket(false, s, SocketStatus.Connecting, machineName, initialPeerBytes: prefix);
             StartNewTcpServer(tcp, machineName);
@@ -1113,9 +1128,8 @@ namespace MouseWithoutBorders.Class
                         if (!string.IsNullOrEmpty(machineName) &&
                             !machineName.Equals(Common.MachineName.Trim(), StringComparison.OrdinalIgnoreCase))
                         {
-                            bool found = false;
-
-                            found = Common.IsConnectedByAClientSocketTo(machineName);
+                            bool found = Common.IsConnectedByAClientSocketTo(machineName) ||
+                                Common.IsConnectingOrResolvingClientSocketTo(machineName);
 
                             if (found)
                             {
@@ -1237,14 +1251,12 @@ namespace MouseWithoutBorders.Class
 
                         Common.ShowToolTip("Using both user-defined Name-to-IP mappings and DNS result for " + machineName, 3000, ToolTipIcon.Info, false, logText: "Using both user-defined Name-to-IP mappings and DNS result for " + Logger.MaskName(machineName));
 
-                        if (!CheckForSameSubNet(validatedAddresses, machineName))
+                        if (CheckForSameSubNet(validatedAddresses, machineName))
                         {
-                            return;
-                        }
-
-                        foreach (IPAddress vip in validatedAddresses)
-                        {
-                            StartNewTcpClientThread(machineName, vip);
+                            foreach (IPAddress vip in validatedAddresses)
+                            {
+                                StartNewTcpClientThread(machineName, vip);
+                            }
                         }
 
                         validatedAddresses.Clear();
@@ -1363,14 +1375,11 @@ namespace MouseWithoutBorders.Class
                         StartNewTcpClientThread(machineName, ip);
                     }
                 }
-                else
+                else if (!useName2IP)
                 {
                     Logger.Log("Cannot resolve IPv4 Addresses of machine: " + Logger.MaskName(machineName));
 
-                    if (!useName2IP)
-                    {
-                        Common.ShowToolTip($"无法解析远程电脑 IP 地址：{machineName}。\r\n请检查 DNS 设置或在设置窗口的“IP 映射”中手动添加。", 10000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus, logText: $"Cannot resolve IP Address of the remote machine: {Logger.MaskName(machineName)}.");
-                    }
+                    Common.ShowToolTip($"无法解析远程电脑 IP 地址：{machineName}。\r\n请检查 DNS 设置或在设置窗口的“IP 映射”中手动添加。", 10000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus, logText: $"Cannot resolve IP Address of the remote machine: {Logger.MaskName(machineName)}.");
                 }
             }
 
@@ -1479,10 +1488,16 @@ namespace MouseWithoutBorders.Class
 
                     Logger.LogDebug(string.Format(CultureInfo.CurrentCulture, "=====> Connecting to: {0}:{1}", Logger.MaskName(machineName), Logger.MaskAddress(ip)));
 
+                    long attemptTimeout = Common.GetTick() + (CONNECT_TIMEOUT / 3);
                     long timeoutLeft;
 
                     do
                     {
+                        if (ConnectionLifetime.IsCancellationRequested)
+                        {
+                            return;
+                        }
+
                         try
                         {
                             tcpClient.Connect(ip, TcpPort + 1);
@@ -1495,7 +1510,12 @@ namespace MouseWithoutBorders.Class
                         }
                         catch (SocketException e)
                         {
-                            timeoutLeft = connectTimeout - Common.GetTick();
+                            if (ConnectionLifetime.IsCancellationRequested)
+                            {
+                                return;
+                            }
+
+                            timeoutLeft = attemptTimeout - Common.GetTick();
 
                             if (timeoutLeft > 0)
                             {
@@ -1647,7 +1667,7 @@ namespace MouseWithoutBorders.Class
         {
             if (isClient && !ConnectionLifetime.IsCancellationRequested && Interlocked.Exchange(ref protocolWarningShown, 1) == 0)
             {
-                const string notice = "请将两台电脑的 DWB 更新到相同版本（可保留现有配对密钥）。";
+                const string notice = "请将两台电脑的桌无界更新到相同版本（可保留现有配对密钥）。";
                 Logger.Log(notice);
                 Common.ShowToolTip(notice, 10000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
             }
@@ -1706,6 +1726,11 @@ namespace MouseWithoutBorders.Class
                 {
                     UpdateTcpSockets(currentTcp, SocketStatus.NA);
                     return;
+                }
+
+                if (IsUsableLanIPv4(remoteEndpointIp) && MachineStuff.InMachineMatrix(remoteMachine))
+                {
+                    UpsertName2IpMapping(remoteMachine, remoteEndpointIp, saveImmediately: true);
                 }
 
                 if (isClient && IPAddress.TryParse(machineName.Trim(), out IPAddress directIpUsed))

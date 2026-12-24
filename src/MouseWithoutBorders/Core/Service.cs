@@ -73,8 +73,8 @@ internal static class Service
                 {
                     shownErrMessage = true;
                     _ = MessageBox.Show(
-                        "DWB 服务尚未安装，请先运行安装脚本 install-service.ps1！",
-                        "DWB",
+                        "桌无界服务尚未安装，请先运行安装脚本 install-service.ps1！",
+                        "桌无界",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error);
                 }

@@ -15,6 +15,7 @@ using System.Windows.Forms;
 
 using Microsoft.Win32;
 using MouseWithoutBorders.Class;
+using MouseWithoutBorders.Controls.Fluent;
 using static System.Windows.Forms.Control;
 
 // <summary>
@@ -298,7 +299,7 @@ internal static class Helper
             if (processes?.Length == 0)
             {
                 Logger.Log("Unable to start helper process.");
-                Common.ShowToolTip("无法启动 DWB 辅助进程 (DWBHelper)，剪贴板共享将无法正常工作。", 5000, ToolTipIcon.Error);
+                Common.ShowToolTip("无法启动桌无界辅助进程 (DWBHelper)，剪贴板共享将无法正常工作。", 5000, ToolTipIcon.Error);
             }
             else
             {
@@ -315,7 +316,7 @@ internal static class Helper
             else
             {
                 Logger.Log("Invalid helper process found running.");
-                Common.ShowToolTip("未找到有效的 DWB 辅助进程 (DWBHelper)，剪贴板共享将无法正常工作。", 5000, ToolTipIcon.Error);
+                Common.ShowToolTip("未找到有效的桌无界辅助进程 (DWBHelper)，剪贴板共享将无法正常工作。", 5000, ToolTipIcon.Error);
             }
         }
     }
@@ -346,6 +347,48 @@ internal static class Helper
             || Environment.OSVersion.Version.Major > 6;
     }
 
+    private static void AppendControlOptions(ControlCollection controls, ref string log)
+    {
+        foreach (System.Windows.Forms.Control control in controls)
+        {
+            if (control is FluentToggleSwitch toggle)
+            {
+                log += $"({(toggle.Checked ? 1 : 0)}) {toggle.OptionLabel}\r\n";
+                continue;
+            }
+
+            if (control is FluentSegmentedControl seg)
+            {
+                string label = string.IsNullOrWhiteSpace(seg.OptionLabel) ? seg.Name : seg.OptionLabel;
+                log += $"{label} = {seg.SelectedText}\r\n";
+                continue;
+            }
+
+            if (control is CheckBox checkBox)
+            {
+                log += $"({(checkBox.Checked ? 1 : 0)}) {checkBox.Text}\r\n";
+                continue;
+            }
+
+            if (control is RadioButton radioButton)
+            {
+                log += $"({(radioButton.Checked ? 1 : 0)}) {radioButton.Name}.[{radioButton.Text}]\r\n";
+                continue;
+            }
+
+            if (control is ComboBox comboBox)
+            {
+                log += $"{comboBox.Name} = {comboBox.Text}\r\n";
+                continue;
+            }
+
+            if (control.HasChildren && control is not Machine && control is not FluentTextBox)
+            {
+                AppendControlOptions(control.Controls, ref log);
+            }
+        }
+    }
+
     internal static string GetMiniLog(IEnumerable<ControlCollection> optionControls)
     {
         string log = string.Empty;
@@ -353,6 +396,7 @@ internal static class Helper
         log += "=============================================================================================================================\r\n";
         log += $"{Application.ProductName} version {Application.ProductVersion}\r\n";
         log += $"Elevated: {Program.HasElevatedInputPrivilege()} (Admin={Program.IsRunningAsAdministrator()}, System={Program.IsRunningAsSystem()})\r\n";
+        log += $"ThemeMode: {Setting.Values.ThemeMode}\r\n";
 
         log += $"{Logger.MaskName(Setting.Values.Username)}/{Logger.GetChecksum(Encryption.MyKey)}\r\n";
         log += $"{Logger.MaskName(Common.MachineName)}/{Common.MachineID}/{Common.DesMachineID}\r\n";
@@ -368,26 +412,7 @@ internal static class Helper
 
         foreach (ControlCollection controlCollection in optionControls)
         {
-            foreach (object c in controlCollection)
-            {
-                if (c is CheckBox checkBox)
-                {
-                    log += $"({(checkBox.Checked ? 1 : 0)}) {checkBox.Text}\r\n";
-                    continue;
-                }
-
-                if (c is RadioButton radioButton)
-                {
-                    log += $"({(radioButton.Checked ? 1 : 0)}) {radioButton.Name}.[{radioButton.Text}]\r\n";
-                    continue;
-                }
-
-                if (c is ComboBox comboBox)
-                {
-                    log += $"{comboBox.Name} = {comboBox.Text}\r\n";
-                    continue;
-                }
-            }
+            AppendControlOptions(controlCollection, ref log);
         }
 
         log += "\r\n";
@@ -425,7 +450,7 @@ internal static class Helper
     {
         if (string.IsNullOrEmpty(Setting.Values.Username) && !Common.RunOnLogonDesktop)
         {
-            if (Program.User.Contains("system", StringComparison.CurrentCultureIgnoreCase))
+            if (!string.IsNullOrEmpty(Program.User) && Program.User.Contains("system", StringComparison.CurrentCultureIgnoreCase))
             {
                 _ = Launch.ImpersonateLoggedOnUserAndDoSomething(() =>
                 {

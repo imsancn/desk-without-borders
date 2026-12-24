@@ -14,6 +14,8 @@ namespace MouseWithoutBorders
         private readonly bool _isIpPairing;
         private readonly string _peerName;
 
+        internal override int WizardStepIndex => 3;
+
         public SetupPage4()
             : this(isServer: false, peerName: null, isIpPairing: false)
         {
@@ -33,6 +35,10 @@ namespace MouseWithoutBorders
                 label5.Text = !string.IsNullOrEmpty(_peerName)
                     ? $"已与电脑 {_peerName} 配对"
                     : "马上就能完成设置...";
+                detailLabel.Text =
+                    "• 已通过 ECDH P-256 协商并同步统一安全密钥\r\n" +
+                    "• 已自动写入目标电脑名称与局域网 IP 映射记录\r\n" +
+                    "• 后续无需重复输入密钥即可自动加密重连";
             }
             else
             {
@@ -40,6 +46,10 @@ namespace MouseWithoutBorders
                 label5.Text = !string.IsNullOrEmpty(_peerName)
                     ? (_isServer ? $"已与客户端 {_peerName} 配对" : $"已连接到服务端 {_peerName}")
                     : "马上就能完成设置...";
+                detailLabel.Text =
+                    "• 已完成安全密钥校验与加密通道建立\r\n" +
+                    "• 鼠标、键盘与剪贴板共享已准备就绪\r\n" +
+                    "• 点击「下一步」查看完成说明";
             }
         }
 

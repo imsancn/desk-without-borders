@@ -2,8 +2,6 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
-using System.Drawing;
-
 namespace MouseWithoutBorders
 {
     public partial class SetupPage2ab : SetupPage2a
@@ -23,7 +21,7 @@ namespace MouseWithoutBorders
             ConfigureHeader(
                 "连接服务端失败",
                 message,
-                Color.FromArgb(255, 244, 150),
+                WizardBannerKind.Error,
                 "重新连接");
         }
     }

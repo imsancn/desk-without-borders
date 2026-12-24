@@ -195,6 +195,8 @@ internal static class InitAndCleanup
             {
                 Common.Sk?.Close(true);
             });
+
+            Setting.Values.FlushPendingSaves(2000);
         }
         catch (Exception e)
         {

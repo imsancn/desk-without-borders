@@ -1266,12 +1266,67 @@ internal static class Common
                 foreach (TcpSk t in sk.TcpSockets)
                 {
                     if (t != null && t.IsClient && t.Status == SocketStatus.Connecting
-                        && t.BackingSocket != null && t.MachineName.Equals(machineName, StringComparison.OrdinalIgnoreCase)
+                        && t.BackingSocket != null && t.Address != null
+                        && t.MachineName.Equals(machineName, StringComparison.OrdinalIgnoreCase)
                         && t.Address.ToString().Equals(ip.ToString(), StringComparison.OrdinalIgnoreCase))
                     {
                         return true;
                     }
                 }
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool IsConnectingOrResolvingClientSocketTo(string machineName)
+    {
+        if (string.IsNullOrWhiteSpace(machineName))
+        {
+            return false;
+        }
+
+        SocketStuff sk = Common.Sk;
+        if (sk != null)
+        {
+            lock (sk.TcpSocketsLock)
+            {
+                if (sk.TcpSockets != null)
+                {
+                    foreach (TcpSk t in sk.TcpSockets)
+                    {
+                        if (t != null && t.IsClient && !t.IsRetired &&
+                            t.Status is SocketStatus.Resolving or SocketStatus.Connecting or SocketStatus.Handshaking &&
+                            !string.IsNullOrWhiteSpace(t.MachineName) &&
+                            t.MachineName.Trim().Equals(machineName.Trim(), StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool HasDisconnectedConfiguredPeers()
+    {
+        var matrix = MachineStuff.MachineMatrix;
+        if (matrix == null)
+        {
+            return false;
+        }
+
+        string localName = (Common.MachineName ?? Environment.MachineName).Trim();
+        foreach (string entry in matrix)
+        {
+            string peer = (entry ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(peer) &&
+                !peer.Equals(localName, StringComparison.OrdinalIgnoreCase) &&
+                !IsConnectedByAClientSocketTo(peer))
+            {
+                return true;
             }
         }
 

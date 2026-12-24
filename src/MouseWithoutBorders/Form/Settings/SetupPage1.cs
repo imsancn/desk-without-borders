@@ -9,6 +9,7 @@ using System.Windows.Forms;
 
 using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
 {
@@ -17,6 +18,9 @@ namespace MouseWithoutBorders
         private static string _lastTargetHost = string.Empty;
         private readonly Timer _statusTimer;
         private string _primaryIp;
+        private int _copyFeedbackTicks;
+
+        internal override int WizardStepIndex => 1;
 
         public SetupPage1()
             : this(restorePreviousTarget: false)
@@ -61,11 +65,23 @@ namespace MouseWithoutBorders
             base.OnPageClosing();
         }
 
+        internal override void ApplyTheme(ThemePalette palette)
+        {
+            base.ApplyTheme(palette);
+            UpdateTargetValidation();
+            RefreshLocalInfo();
+        }
+
         private void StatusTimerTick(object sender, EventArgs e)
         {
             if (IsDisposed)
             {
                 return;
+            }
+
+            if (_copyFeedbackTicks > 0)
+            {
+                _copyFeedbackTicks--;
             }
 
             RefreshLocalInfo();
@@ -81,25 +97,29 @@ namespace MouseWithoutBorders
             {
                 _primaryIp = ips[0].ToString();
                 localIpLabel.Text = $"局域网 IP：{string.Join(" / ", ips.Select(ip => ip.ToString()))}";
+                SetLabelRole(localIpLabel, WizardLabelRole.Accent);
                 copyIpButton.Enabled = true;
             }
             else
             {
                 _primaryIp = null;
                 localIpLabel.Text = "局域网 IP：未检测到可用 IPv4";
+                SetLabelRole(localIpLabel, WizardLabelRole.Warn);
                 copyIpButton.Enabled = false;
             }
+
+            copyIpButton.Text = _copyFeedbackTicks > 0 ? "✓ 已复制" : "复制 IP";
 
             int port = Setting.Values.TcpPort + 1;
             if (Common.Sk != null)
             {
-                listeningStatusLabel.ForeColor = Color.FromArgb(215, 255, 215);
-                listeningStatusLabel.Text = $"● 正在监听端口 {port}，可随时接收对方配对请求";
+                listeningStatusLabel.Text = $"● 监听 {port}";
+                SetLabelRole(listeningStatusLabel, WizardLabelRole.Success);
             }
             else
             {
-                listeningStatusLabel.ForeColor = Color.FromArgb(255, 244, 150);
-                listeningStatusLabel.Text = $"○ 正在启动监听端口 {port}...";
+                listeningStatusLabel.Text = "○ 启动中...";
+                SetLabelRole(listeningStatusLabel, WizardLabelRole.Warn);
             }
         }
 
@@ -126,7 +146,7 @@ namespace MouseWithoutBorders
             if (string.IsNullOrWhiteSpace(raw))
             {
                 StartPairButton.Enabled = false;
-                IpHintLabel.ForeColor = Color.FromArgb(225, 242, 255);
+                SetLabelRole(IpHintLabel, WizardLabelRole.Muted);
                 IpHintLabel.Text = "也可填写对方电脑名称，按回车或点击按钮发起配对";
                 return;
             }
@@ -134,13 +154,13 @@ namespace MouseWithoutBorders
             if (PairingManager.ValidateTargetHost(raw, out _, out string error))
             {
                 StartPairButton.Enabled = true;
-                IpHintLabel.ForeColor = Color.FromArgb(215, 255, 215);
+                SetLabelRole(IpHintLabel, WizardLabelRole.Success);
                 IpHintLabel.Text = "✓ 格式有效，点击发起配对后双方屏幕将显示 6 位验证码";
             }
             else
             {
                 StartPairButton.Enabled = false;
-                IpHintLabel.ForeColor = Color.FromArgb(255, 244, 150);
+                SetLabelRole(IpHintLabel, WizardLabelRole.Warn);
                 IpHintLabel.Text = error;
             }
         }
@@ -149,7 +169,7 @@ namespace MouseWithoutBorders
         {
             if (!PairingManager.ValidateTargetHost(TargetIpField.Text, out string targetHost, out string error))
             {
-                IpHintLabel.ForeColor = Color.FromArgb(255, 244, 150);
+                SetLabelRole(IpHintLabel, WizardLabelRole.Warn);
                 IpHintLabel.Text = error;
                 _ = TargetIpField.Focus();
                 return;
@@ -174,8 +194,8 @@ namespace MouseWithoutBorders
             try
             {
                 System.Windows.Forms.Clipboard.SetText(_primaryIp);
-                listeningStatusLabel.ForeColor = Color.FromArgb(215, 255, 215);
-                listeningStatusLabel.Text = $"✓ 已复制本机 IP（{_primaryIp}）到剪贴板";
+                _copyFeedbackTicks = 2;
+                copyIpButton.Text = "✓ 已复制";
             }
             catch (Exception ex)
             {

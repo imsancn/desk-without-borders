@@ -149,7 +149,7 @@ namespace MouseWithoutBorders.Class
                 {
                     _ = MessageBox.Show(
                         "安装键盘/鼠标钩子失败！",
-                        "DWB",
+                        "桌无界",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error);
                 }

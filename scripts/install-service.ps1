@@ -6,7 +6,7 @@
 $ErrorActionPreference = "Stop"
 
 $serviceName = "DWB.Service"
-$displayName = "DWB (Desk without Borders) Service"
+$displayName = "桌无界 (Desk without Borders) Service"
 $exePath = Join-Path $PSScriptRoot "DWBService.exe"
 
 if (-not ($Install -xor $Uninstall)) {

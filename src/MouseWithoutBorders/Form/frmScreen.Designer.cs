@@ -13,6 +13,11 @@
         /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
+            if (disposing)
+            {
+                DisposeThemeResources();
+            }
+
             if (disposing && (components != null))
             {
                 components.Dispose();
@@ -89,7 +94,6 @@
             // 
             // menuExit
             // 
-            this.menuExit.ForeColor = System.Drawing.Color.Black;
             this.menuExit.Name = "menuExit";
             this.menuExit.Size = new System.Drawing.Size(196, 22);
             this.menuExit.Text = "退出(&X)";
@@ -102,7 +106,6 @@
             // 
             // menuAbout
             // 
-            this.menuAbout.ForeColor = System.Drawing.Color.Black;
             this.menuAbout.Name = "menuAbout";
             this.menuAbout.Size = new System.Drawing.Size(196, 22);
             this.menuAbout.Text = "关于(&B)";
@@ -133,7 +136,6 @@
             // 
             this.menuGetScreenCapture.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.menuGetFromAll});
-            this.menuGetScreenCapture.ForeColor = System.Drawing.Color.Black;
             this.menuGetScreenCapture.Name = "menuGetScreenCapture";
             this.menuGetScreenCapture.Size = new System.Drawing.Size(196, 22);
             this.menuGetScreenCapture.Text = "从以下电脑获取截图(&G)";
@@ -151,7 +153,6 @@
             this.menuSendScreenCapture.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.allToolStripMenuItem,
             this.menuSend2Myself});
-            this.menuSendScreenCapture.ForeColor = System.Drawing.Color.Black;
             this.menuSendScreenCapture.Name = "menuSendScreenCapture";
             this.menuSendScreenCapture.Size = new System.Drawing.Size(196, 22);
             this.menuSendScreenCapture.Text = "发送截图到(&C)";
@@ -186,7 +187,6 @@
             // 
             // menuRestartAsAdmin
             // 
-            this.menuRestartAsAdmin.ForeColor = System.Drawing.Color.Black;
             this.menuRestartAsAdmin.Name = "menuRestartAsAdmin";
             this.menuRestartAsAdmin.Size = new System.Drawing.Size(196, 22);
             this.menuRestartAsAdmin.Text = "以管理员身份重启(&A)";
@@ -195,7 +195,6 @@
             // 
             // menuPairByIp
             // 
-            this.menuPairByIp.ForeColor = System.Drawing.Color.Black;
             this.menuPairByIp.Name = "menuPairByIp";
             this.menuPairByIp.Size = new System.Drawing.Size(196, 22);
             this.menuPairByIp.Text = "通过 IP 配对电脑(&P)...";
@@ -205,7 +204,6 @@
             // menuMachineMatrix
             // 
             this.menuMachineMatrix.Font = new System.Drawing.Font(System.Windows.Forms.Control.DefaultFont.Name, System.Windows.Forms.Control.DefaultFont.Size, System.Drawing.FontStyle.Bold);
-            this.menuMachineMatrix.ForeColor = System.Drawing.Color.Black;
             this.menuMachineMatrix.Name = "menuMachineMatrix";
             this.menuMachineMatrix.Size = new System.Drawing.Size(196, 22);
             this.menuMachineMatrix.Text = "设置(&S)";

@@ -11,6 +11,7 @@ using System.Windows.Forms;
 
 using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
 {
@@ -18,6 +19,8 @@ namespace MouseWithoutBorders
     {
         private static string _securityCode;
         private static string _computerName;
+
+        internal override int WizardStepIndex => 2;
 
         internal static void ResetFields()
         {
@@ -71,13 +74,26 @@ namespace MouseWithoutBorders
 
         protected void ConfigureHeader(string title, string description, Color descriptionColor, string linkButtonText = null)
         {
+            // Map legacy caller colors onto theme-aware banner styles.
+            bool looksLikeError = descriptionColor.R > descriptionColor.B + 40;
+            ConfigureHeader(title, description, looksLikeError ? WizardBannerKind.Error : WizardBannerKind.Info, linkButtonText);
+        }
+
+        protected void ConfigureHeader(string title, string description, WizardBannerKind bannerKind, string linkButtonText = null)
+        {
             headerTitleLabel.Text = title;
             headerDescriptionLabel.Text = description;
-            headerDescriptionLabel.ForeColor = descriptionColor;
+            SetBanner(messageCard, headerDescriptionLabel, bannerKind);
             if (!string.IsNullOrEmpty(linkButtonText))
             {
-                LinkButton.OverlayText = linkButtonText;
+                LinkButton.Text = linkButtonText;
             }
+        }
+
+        internal override void ApplyTheme(ThemePalette palette)
+        {
+            base.ApplyTheme(palette);
+            SetLinkButtonState();
         }
 
         protected override SettingsFormPage CreateBackPage()
@@ -101,6 +117,16 @@ namespace MouseWithoutBorders
             SetLinkButtonState();
         }
 
+        private void FieldKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter && LinkButton.Enabled)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                LinkButtonClick(sender, EventArgs.Empty);
+            }
+        }
+
         private void SetLinkButtonState()
         {
             var normalizedKey = Regex.Replace(SecurityCodeField.Text ?? string.Empty, @"\s+", string.Empty);
@@ -111,20 +137,20 @@ namespace MouseWithoutBorders
 
             if (normalizedKey.Length == 0)
             {
-                KeyHintLabel.ForeColor = Color.FromArgb(225, 242, 255);
+                SetLabelRole(KeyHintLabel, WizardLabelRole.Muted);
                 KeyHintLabel.Text = "请输入服务端显示的 16 位以上安全密钥（输入时可忽略空格）";
             }
             else if (!keyValid)
             {
                 int remaining = Math.Max(0, 16 - normalizedKey.Length);
-                KeyHintLabel.ForeColor = Color.FromArgb(255, 244, 150);
+                SetLabelRole(KeyHintLabel, WizardLabelRole.Warn);
                 KeyHintLabel.Text = remaining > 0
                     ? $"安全密钥长度不足，还差 {remaining} 个字符（当前 {normalizedKey.Length} 位）"
                     : "安全密钥格式无效，请确认粘贴的是服务端明文密钥。";
             }
             else
             {
-                KeyHintLabel.ForeColor = Color.FromArgb(215, 255, 215);
+                SetLabelRole(KeyHintLabel, WizardLabelRole.Success);
                 KeyHintLabel.Text = $"✓ 安全密钥格式有效（{normalizedKey.Length} 位，区分大小写）";
             }
 
@@ -205,25 +231,10 @@ namespace MouseWithoutBorders
                 Setting.Values.PauseInstantSaving = false;
             }
 
-            Setting.Values.SaveSettings();
+            Setting.Values.SaveSettings(synchronous: true);
             SocketStuff.ResetClientDiagnostics();
 
             SendNextPage(new SetupPage3a(targetHost) { ReturnToSettings = !Setting.Values.FirstRun });
-        }
-
-        private void ExpandHelpButtonClick(object sender, EventArgs e)
-        {
-            HelpLabel.Show();
-            HelpLabel.BringToFront();
-            CollapseHelpButton.Show();
-            ExpandHelpButton.Hide();
-        }
-
-        private void CollapseHelpButtonClick(object sender, EventArgs e)
-        {
-            HelpLabel.Hide();
-            CollapseHelpButton.Hide();
-            ExpandHelpButton.Show();
         }
     }
 }

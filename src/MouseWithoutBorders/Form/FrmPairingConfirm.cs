@@ -3,23 +3,37 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
+using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
 {
     internal sealed class FrmPairingConfirm : System.Windows.Forms.Form
     {
         private const int TimeoutSeconds = 60;
+        private const string PortBadgeText = "15101";
+
         private readonly TaskCompletionSource<PairingUserDecision> _tcs;
         private readonly System.Windows.Forms.Timer _countdownTimer;
-        private readonly Button _acceptButton;
-        private readonly Button _rejectButton;
+        private readonly FluentButton _acceptButton;
+        private readonly FluentButton _rejectButton;
         private readonly CancellationTokenRegistration _cancelRegistration;
+        private readonly BannerPanel _banner;
+        private readonly Label _peerNameLabel;
+        private readonly Label _peerIpLabel;
+        private readonly FluentVerificationCodeBox _codeBox;
+        private readonly Label _noteLabel;
+        private readonly List<Font> _ownedFonts = new();
+        private Icon _ownedIcon;
         private int _secondsRemaining = TimeoutSeconds;
         private int _completed;
 
@@ -30,141 +44,135 @@ namespace MouseWithoutBorders
         {
             _tcs = tcs;
 
-            Text = "DWB - 配对确认";
+            SuspendLayout();
+
+            Text = "桌无界 - 配对确认";
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new SizeF(96F, 96F);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             TopMost = true;
             ShowInTaskbar = true;
-            BackColor = Color.FromArgb(245, 247, 250);
-            ClientSize = new Size(428, 322);
-            AutoScaleMode = AutoScaleMode.Font;
-            Font = new Font("Microsoft YaHei UI", 9.5F);
+            DoubleBuffered = true;
+            ClientSize = new Size(440, 360);
+            Font = Own(ThemePalette.CreateUiFont(9.5F));
 
-            // Header bar
-            var headerPanel = new Panel
+            try
             {
-                BackColor = Color.FromArgb(0, 103, 192),
+                _ownedIcon = DwbIconFactory.CreateAppIcon();
+                Icon = _ownedIcon;
+            }
+            catch
+            {
+                // Icon is cosmetic only.
+            }
+
+            ThemeManager.ApplyFormChrome(this);
+            ThemePalette palette = ThemeManager.Current;
+
+            // Accent header banner
+            _banner = new BannerPanel(Own(ThemePalette.CreateUiFont(14F, FontStyle.Bold)), Own(ThemePalette.CreateUiFont(9F)), Own(ThemePalette.CreateMonoFont(9F, FontStyle.Bold)))
+            {
                 Dock = DockStyle.Top,
-                Height = 58,
+                Height = 64,
+                TitleText = "收到电脑配对请求",
+                SubtitleText = "桌无界 - 配对确认",
+                BadgeText = PortBadgeText,
             };
-
-            var titleLabel = new Label
-            {
-                ForeColor = Color.White,
-                Font = new Font("Microsoft YaHei UI", 14F, FontStyle.Bold),
-                Text = "收到电脑配对请求",
-                Location = new Point(20, 12),
-                Size = new Size(388, 34),
-                TextAlign = ContentAlignment.MiddleLeft,
-            };
-            headerPanel.Controls.Add(titleLabel);
 
             // Peer info
-            var peerNameLabel = new Label
+            _peerNameLabel = new Label
             {
                 Text = $"对方电脑：{challenge.PeerMachineName}",
-                Font = new Font("Microsoft YaHei UI", 10.5F, FontStyle.Bold),
-                ForeColor = Color.FromArgb(24, 48, 84),
-                Location = new Point(24, 74),
-                Size = new Size(380, 24),
+                Font = Own(ThemePalette.CreateUiFont(10.5F, FontStyle.Bold)),
+                ForeColor = palette.Text,
+                BackColor = Color.Transparent,
+                AutoSize = false,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(24, 80),
+                Size = new Size(392, 24),
             };
 
-            var peerIpLabel = new Label
+            _peerIpLabel = new Label
             {
                 Text = $"对方 IP 地址：{(challenge.PeerIp != null ? challenge.PeerIp.ToString() : "未知")}",
-                Font = new Font("Consolas", 10F),
-                ForeColor = Color.FromArgb(80, 96, 118),
-                Location = new Point(24, 100),
-                Size = new Size(380, 22),
+                Font = Own(ThemePalette.CreateMonoFont(9.5F)),
+                ForeColor = palette.MutedText,
+                BackColor = Color.Transparent,
+                AutoSize = false,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(24, 106),
+                Size = new Size(392, 22),
             };
 
             // Verification code card
-            var codePanel = new Panel
+            _codeBox = new FluentVerificationCodeBox
             {
-                BackColor = Color.White,
-                BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(24, 130),
-                Size = new Size(380, 86),
+                CaptionText = "配对验证码（请与对方屏幕显示的数字核对一致）",
+                CodeText = challenge.VerificationCode,
+                BadgeText = "ECDH P-256 + HKDF-SHA256",
+                StatusText = string.Empty,
+                Location = new Point(24, 138),
+                Size = new Size(392, 100),
             };
-
-            var codeCaption = new Label
-            {
-                Text = "配对验证码（请与对方屏幕显示的数字核对一致）",
-                Font = new Font("Microsoft YaHei UI", 8.75F),
-                ForeColor = Color.FromArgb(90, 106, 128),
-                Location = new Point(10, 10),
-                Size = new Size(358, 20),
-                TextAlign = ContentAlignment.MiddleCenter,
-            };
-
-            var codeLabel = new Label
-            {
-                Text = challenge.VerificationCode,
-                Font = new Font("Consolas", 25F, FontStyle.Bold),
-                ForeColor = Color.FromArgb(0, 103, 192),
-                Location = new Point(10, 32),
-                Size = new Size(358, 44),
-                TextAlign = ContentAlignment.MiddleCenter,
-            };
-            codePanel.Controls.Add(codeCaption);
-            codePanel.Controls.Add(codeLabel);
 
             // Context note
-            var noteLabel = new Label
+            _noteLabel = new Label
             {
                 Text = challenge.WillAdoptPeerKey
                     ? "同意后将自动同步对方的加密密钥并建立连接。"
                     : "同意后将自动把本机加密密钥安全同步给对方并建立连接。",
-                Font = new Font("Microsoft YaHei UI", 8.75F),
-                ForeColor = Color.FromArgb(75, 90, 110),
-                Location = new Point(24, 226),
-                Size = new Size(380, 32),
+                Font = Own(ThemePalette.CreateUiFont(9F)),
+                ForeColor = palette.MutedText,
+                BackColor = Color.Transparent,
+                AutoSize = false,
                 TextAlign = ContentAlignment.MiddleCenter,
+                Location = new Point(24, 248),
+                Size = new Size(392, 36),
             };
 
-            // Action buttons
-            _acceptButton = new Button
+            // Action buttons (equal width)
+            _acceptButton = new FluentButton
             {
-                BackColor = Color.FromArgb(16, 137, 62),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft YaHei UI", 9.75F, FontStyle.Bold),
+                Variant = FluentButtonVariant.Success,
                 Text = $"同意配对 ({_secondsRemaining}s)",
-                Location = new Point(56, 266),
-                Size = new Size(156, 38),
-                Cursor = Cursors.Hand,
-                UseVisualStyleBackColor = false,
+                Font = Own(ThemePalette.CreateUiFont(10F, FontStyle.Bold)),
+                Location = new Point(24, 296),
+                Size = new Size(190, 40),
+                TabIndex = 0,
             };
-            _acceptButton.FlatAppearance.BorderSize = 0;
             _acceptButton.Click += (_, _) => Finish(PairingUserDecision.Accept);
 
-            _rejectButton = new Button
+            _rejectButton = new FluentButton
             {
-                BackColor = Color.FromArgb(228, 232, 238),
-                ForeColor = Color.FromArgb(40, 50, 65),
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft YaHei UI", 9.75F),
+                Variant = FluentButtonVariant.Secondary,
                 Text = "拒绝",
-                Location = new Point(228, 266),
-                Size = new Size(144, 38),
-                Cursor = Cursors.Hand,
-                UseVisualStyleBackColor = false,
+                Font = Own(ThemePalette.CreateUiFont(10F)),
+                Location = new Point(226, 296),
+                Size = new Size(190, 40),
+                TabIndex = 1,
             };
-            _rejectButton.FlatAppearance.BorderSize = 0;
             _rejectButton.Click += (_, _) => Finish(PairingUserDecision.Reject);
 
             AcceptButton = _acceptButton;
             CancelButton = _rejectButton;
 
-            Controls.Add(headerPanel);
-            Controls.Add(peerNameLabel);
-            Controls.Add(peerIpLabel);
-            Controls.Add(codePanel);
-            Controls.Add(noteLabel);
+            Controls.Add(_banner);
+            Controls.Add(_peerNameLabel);
+            Controls.Add(_peerIpLabel);
+            Controls.Add(_codeBox);
+            Controls.Add(_noteLabel);
             Controls.Add(_acceptButton);
             Controls.Add(_rejectButton);
+
+            ThemeManager.ApplyThemeRecursive(this);
+            ThemeManager.ThemeChanged += ThemeManager_ThemeChanged;
+
+            ResumeLayout(false);
 
             _countdownTimer = new System.Windows.Forms.Timer { Interval = 1000 };
             _countdownTimer.Tick += (_, _) =>
@@ -223,11 +231,72 @@ namespace MouseWithoutBorders
         {
             if (disposing)
             {
+                ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
                 _cancelRegistration.Dispose();
                 _countdownTimer?.Dispose();
             }
 
             base.Dispose(disposing);
+
+            if (disposing)
+            {
+                _ownedIcon?.Dispose();
+                _ownedIcon = null;
+
+                foreach (Font font in _ownedFonts)
+                {
+                    font.Dispose();
+                }
+
+                _ownedFonts.Clear();
+            }
+        }
+
+        private Font Own(Font font)
+        {
+            _ownedFonts.Add(font);
+            return font;
+        }
+
+        private void ThemeManager_ThemeChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new MethodInvoker(ApplyCurrentTheme));
+                }
+                catch (InvalidOperationException)
+                {
+                    // Form is going away.
+                }
+
+                return;
+            }
+
+            ApplyCurrentTheme();
+        }
+
+        private void ApplyCurrentTheme()
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            ThemeManager.ApplyFormChrome(this);
+            ThemePalette palette = ThemeManager.Current;
+            _peerNameLabel.ForeColor = palette.Text;
+            _peerIpLabel.ForeColor = palette.MutedText;
+            _noteLabel.ForeColor = palette.MutedText;
+            ThemeManager.ApplyThemeRecursive(this, palette);
+            _banner.Invalidate();
+            Invalidate(true);
         }
 
         private void Finish(PairingUserDecision decision)
@@ -266,6 +335,117 @@ namespace MouseWithoutBorders
                 blocking: false);
 
             return tcs.Task;
+        }
+
+        /// <summary>
+        /// Creates a detached (not shown) form wired to a dummy completion source. Used for visual
+        /// verification / screenshots without involving a live pairing flow.
+        /// </summary>
+        internal static FrmPairingConfirm CreatePreviewForm(PairingChallengeInfo challenge, CancellationToken token = default)
+        {
+            var tcs = new TaskCompletionSource<PairingUserDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
+            return new FrmPairingConfirm(challenge, tcs, token);
+        }
+
+        private sealed class BannerPanel : Panel
+        {
+            private readonly Font _titleFont;
+            private readonly Font _subtitleFont;
+            private readonly Font _badgeFont;
+
+            internal BannerPanel(Font titleFont, Font subtitleFont, Font badgeFont)
+            {
+                _titleFont = titleFont;
+                _subtitleFont = subtitleFont;
+                _badgeFont = badgeFont;
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+                SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+            }
+
+            internal string TitleText { get; set; } = string.Empty;
+
+            internal string SubtitleText { get; set; } = string.Empty;
+
+            internal string BadgeText { get; set; } = string.Empty;
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                ThemePalette palette = ThemeManager.Current;
+                Graphics g = e.Graphics;
+                g.Clear(palette.Accent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+                float scale = DeviceDpi / 96F;
+                float pad = 20F * scale;
+                float emblem = 34F * scale;
+                float emblemY = (Height - emblem) / 2F;
+
+                // Crisp translucent emblem plate + infinity glyph
+                var plate = new RectangleF(pad, emblemY, emblem, emblem);
+                using (GraphicsPath plateRect = RoundedRect(plate, 8F * scale))
+                using (var plateBrush = new SolidBrush(Color.FromArgb(46, palette.AccentFore)))
+                {
+                    g.FillPath(plateBrush, plateRect);
+                }
+
+                var glyph = new RectangleF(plate.X + (4F * scale), plate.Y + (7F * scale), plate.Width - (8F * scale), plate.Height - (14F * scale));
+                DwbIconFactory.DrawInfinityGlyph(g, glyph, palette.AccentFore, palette.AccentFore);
+
+                // Title + subtitle
+                float textX = pad + emblem + (12F * scale);
+                float textRight = Width - pad - (BadgeText.Length > 0 ? 72F * scale : 0F);
+                var titleRect = new Rectangle((int)textX, (int)(emblemY - (3F * scale)), Math.Max(10, (int)(textRight - textX)), (int)(22F * scale));
+                var subRect = new Rectangle((int)textX, (int)(emblemY + (21F * scale)), Math.Max(10, (int)(textRight - textX)), (int)(16F * scale));
+                TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+                TextRenderer.DrawText(g, TitleText, _titleFont, titleRect, palette.AccentFore, flags);
+                TextRenderer.DrawText(g, SubtitleText, _subtitleFont, subRect, Blend(palette.AccentFore, palette.Accent, 0.82F), flags);
+
+                // Port badge (right)
+                if (BadgeText.Length > 0)
+                {
+                    float badgeW = 58F * scale;
+                    float badgeH = 24F * scale;
+                    var badge = new RectangleF(Width - pad - badgeW, (Height - badgeH) / 2F, badgeW, badgeH);
+                    using (GraphicsPath badgePath = RoundedRect(badge, badgeH / 2F))
+                    using (var fill = new SolidBrush(Color.FromArgb(40, palette.AccentFore)))
+                    using (var pen = new Pen(Color.FromArgb(110, palette.AccentFore), Math.Max(1F, scale)))
+                    {
+                        g.FillPath(fill, badgePath);
+                        g.DrawPath(pen, badgePath);
+                    }
+
+                    TextRenderer.DrawText(
+                        g,
+                        BadgeText,
+                        _badgeFont,
+                        Rectangle.Round(badge),
+                        palette.AccentFore,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                }
+            }
+
+            private static Color Blend(Color fore, Color back, float amount)
+            {
+                return Color.FromArgb(
+                    (int)((fore.R * amount) + (back.R * (1F - amount))),
+                    (int)((fore.G * amount) + (back.G * (1F - amount))),
+                    (int)((fore.B * amount) + (back.B * (1F - amount))));
+            }
+
+            private static GraphicsPath RoundedRect(RectangleF r, float radius)
+            {
+                float d = Math.Min(radius * 2F, Math.Min(r.Width, r.Height));
+                var path = new GraphicsPath();
+                path.AddArc(r.X, r.Y, d, d, 180, 90);
+                path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                path.CloseFigure();
+                return path;
+            }
         }
     }
 }

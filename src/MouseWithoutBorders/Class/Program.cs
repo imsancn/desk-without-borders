@@ -283,6 +283,7 @@ namespace MouseWithoutBorders.Class
                 Application.EnableVisualStyles();
                 _ = Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.SetCompatibleTextRenderingDefault(false);
+                MouseWithoutBorders.Theme.ThemeManager.Initialize(Setting.Values.ThemeMode);
 
                 InitAndCleanup.Init();
                 if (!Common.RunOnLogonDesktop)

@@ -22,8 +22,10 @@ using Microsoft.PowerToys.Telemetry;
 //     2023- Included in PowerToys.
 // </history>
 using MouseWithoutBorders.Class;
+using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
 using MouseWithoutBorders.Properties;
+using MouseWithoutBorders.Theme;
 
 using Clipboard = MouseWithoutBorders.Core.Clipboard;
 using Timer = System.Windows.Forms.Timer;
@@ -59,6 +61,14 @@ namespace MouseWithoutBorders
         private Timer helperTimer;
 #pragma warning restore CA2213
 
+        private readonly FluentToolStripRenderer _menuRenderer = new FluentToolStripRenderer();
+        private Icon _ownedAppIcon;
+        private bool _lastTrayConnectedState;
+        private int _lastTrayIconCode = -1;
+        private bool _lastTrayTaskbarDark;
+        private int _trayWatchTicks;
+        private bool _themeEventsHooked;
+
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         internal int CurIcon { get; set; }
 
@@ -74,9 +84,10 @@ namespace MouseWithoutBorders
         internal FrmScreen()
         {
             InitializeComponent();
+            InitializeFluentTheme();
             Text = Setting.Values.MyID;
-            NotifyIcon.BalloonTipText = Application.ProductName;
-            NotifyIcon.BalloonTipTitle = Application.ProductName;
+            NotifyIcon.BalloonTipText = "桌无界";
+            NotifyIcon.BalloonTipTitle = "桌无界";
             menuGenDumpFile.Visible = true;
 
             Helper.WndProcCounter++;
@@ -116,8 +127,12 @@ namespace MouseWithoutBorders
                 helperTimer = null;
             }
 
+            UnhookThemeEvents();
+
+            Icon trayIcon = NotifyIcon.Icon;
             NotifyIcon.Visible = false;
             NotifyIcon.Dispose();
+            trayIcon?.Dispose();
             if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
             {
                 Helper.RunDDHelper(true);
@@ -254,7 +269,11 @@ namespace MouseWithoutBorders
                 ChangeIcon(-1);
                 dotCur = CustomCursor.CreateDotCursor();
                 Cursor = dotCur;
-                dropCur = CustomCursor.CreateCursor(Icon.ToBitmap(), 0, 0);
+                using (Bitmap iconBitmap = Icon.ToBitmap())
+                {
+                    dropCur = CustomCursor.CreateCursor(iconBitmap, 0, 0);
+                }
+
                 BackColor = Color.White;
                 Opacity = 0.15;
                 UpdateNotifyIcon();
@@ -310,6 +329,8 @@ namespace MouseWithoutBorders
         private void HelperTimer_Tick(object sender, EventArgs e)
         {
             Helper.WndProcCounter++;
+
+            WatchTrayIconState();
 
             if (busy)
             {
@@ -387,7 +408,7 @@ namespace MouseWithoutBorders
                                     {
                                         Encryption.KeyCorrupted = false;
                                         string msg = "安全密钥已损坏，请重新设置。";
-                                        MessageBox.Show(msg, Application.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                        MessageBox.Show(msg, "桌无界", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                                     }
                                 }
                             }
@@ -425,29 +446,18 @@ namespace MouseWithoutBorders
 
                     if ((count % 2) == 0)
                     {
-                        if (InitAndCleanup.PleaseReopenSocket == 10 || (InitAndCleanup.PleaseReopenSocket > 0 && count > 0 && count % 300 == 0))
+                        if (InitAndCleanup.PleaseReopenSocket == 10)
                         {
-                            if (!Common.AtLeastOneSocketEstablished() || InitAndCleanup.PleaseReopenSocket == 10)
-                            {
-                                Thread.Sleep(1000);
-                                if (InitAndCleanup.PleaseReopenSocket > 0)
-                                {
-                                    InitAndCleanup.PleaseReopenSocket--;
-                                }
-
-                                // Double check.
-                                if (!Common.AtLeastOneSocketEstablished())
-                                {
-                                    Common.GetMachineName();
-                                    Logger.LogDebug("Common.pleaseReopenSocket: " + InitAndCleanup.PleaseReopenSocket.ToString(CultureInfo.InvariantCulture));
-                                    Common.ReopenSockets(false);
-                                    MachineStuff.NewDesMachineID = Common.DesMachineID = Common.MachineID;
-                                }
-                            }
-                            else
-                            {
-                                InitAndCleanup.PleaseReopenSocket = 0;
-                            }
+                            InitAndCleanup.PleaseReopenSocket = 0;
+                            Thread.Sleep(1000);
+                            Common.GetMachineName();
+                            Logger.LogDebug("Network change triggered socket reopen.");
+                            Common.ReopenSockets(false);
+                            MachineStuff.NewDesMachineID = Common.DesMachineID = Common.MachineID;
+                        }
+                        else if (Common.Sk != null && !Setting.Values.FirstRun && !SocketStuff.InvalidKeyFound && count > 0 && count % 150 == 0 && Common.HasDisconnectedConfiguredPeers())
+                        {
+                            MachineStuff.UpdateClientSockets("periodic_reconnect");
                         }
 
                         if (InitAndCleanup.PleaseReopenSocket == InitAndCleanup.REOPEN_WHEN_HOTKEY)
@@ -629,80 +639,190 @@ namespace MouseWithoutBorders
         {
             try
             {
-                Graphics g;
-                Pen p;
-                Bitmap bm = Images.notify_default;
-
-                /*
-                if (curIcon == Common.ICON_ONE)
-                {
-                    string[] x = Common.MachineMatrix;
-                    Graphics g = Graphics.FromImage(bm);
-                    if (x != null)
-                    {
-                        for (int i = 0; i < Common.MAX_MACHINE; i++)
-                        {
-                            if (x[i].Trim().Length > 0) g.FillEllipse(
-                                #if DEBUG
-                                Brushes.White,
-                                #else
-                                Brushes.Salmon,
-                                #endif
-                                3 + (i % 2) * 16, 3 + (i / 2) * 16, 10, 10);
-                        }
-                    }
-                    g.Dispose();
-                }
-                */
-
-                if (CurIcon != Common.ICON_ONE)
-                {
-                    p = new Pen(Color.Red, 2);
-                    g = Graphics.FromImage(bm);
-                    g.DrawRectangle(p, 1, 1, bm.Width - 2, bm.Height - 2);
-                    g.Dispose();
-                }
-
-                if (iconCode == Common.ICON_SMALL_CLIPBOARD)
-                {
-                    g = Graphics.FromImage(bm);
-                    g.FillEllipse(Brushes.Blue, 8, 8, 16, 16);
-                    g.Dispose();
-                }
-                else if (iconCode == Common.ICON_BIG_CLIPBOARD)
-                {
-                    g = Graphics.FromImage(bm);
-                    g.FillEllipse(Brushes.Yellow, 8, 8, 16, 16);
-                    g.Dispose();
-                }
-                else if (iconCode == Common.ICON_ERROR)
-                {
-                    g = Graphics.FromImage(bm);
-                    g.FillEllipse(Brushes.Red, 8, 8, 16, 16);
-                    g.Dispose();
-                }
-
-#if DEBUG
-                p = new Pen(Color.White, 4);
-                g = Graphics.FromImage(bm);
-                g.DrawRectangle(p, 6, 6, bm.Width - 12, bm.Height - 12);
-                g.Dispose();
-                p.Dispose();
-#endif
+                bool isConnected = Common.AtLeastOneSocketConnected();
+                bool isTaskbarDark = DwbIconFactory.IsTaskbarDarkTheme();
 
                 Logger.LogDebug($"Changing icon to {iconCode}.");
 
-                if (NotifyIcon.Icon != null)
+                // CreateTrayIcon returns a managed clone that owns no raw HICON, so plain Dispose is correct (never DestroyIcon).
+                Icon newIcon = DwbIconFactory.CreateTrayIcon(CurIcon, iconCode, isConnected, isTaskbarDark);
+                Icon oldIcon = NotifyIcon.Icon;
+                NotifyIcon.Icon = newIcon;
+                if (oldIcon != null && !ReferenceEquals(oldIcon, newIcon))
                 {
-                    NativeMethods.DestroyIcon(NotifyIcon.Icon.Handle);
+                    oldIcon.Dispose();
                 }
 
-                NotifyIcon.Icon = Icon.FromHandle(bm.GetHicon());
-                bm.Dispose();
+                _lastTrayConnectedState = isConnected;
+                _lastTrayIconCode = iconCode;
+                _lastTrayTaskbarDark = isTaskbarDark;
             }
             catch (Exception e)
             {
                 Logger.Log(e);
+            }
+        }
+
+        private void InitializeFluentTheme()
+        {
+            try
+            {
+                _ownedAppIcon = DwbIconFactory.CreateAppIcon();
+                Icon = _ownedAppIcon;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex);
+            }
+
+            MainMenu.Renderer = _menuRenderer;
+            MainMenu.ShowImageMargin = true;
+            MainMenu.Font = ThemePalette.CreateUiFont(9.5f);
+            MainMenu.Padding = new Padding(4);
+            ApplyMenuTheme(ThemeManager.Current);
+
+            ThemeManager.ThemeChanged += ThemeManager_ThemeChanged;
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
+            _themeEventsHooked = true;
+        }
+
+        private void UnhookThemeEvents()
+        {
+            if (!_themeEventsHooked)
+            {
+                return;
+            }
+
+            _themeEventsHooked = false;
+            ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
+        }
+
+        private void DisposeThemeResources()
+        {
+            UnhookThemeEvents();
+
+            Icon appIcon = _ownedAppIcon;
+            _ownedAppIcon = null;
+            appIcon?.Dispose();
+        }
+
+        private void ThemeManager_ThemeChanged(object sender, EventArgs e)
+        {
+            RequestTrayRefresh(true);
+        }
+
+        private void SystemEvents_UserPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+        {
+            if (e.Category == Microsoft.Win32.UserPreferenceCategory.General ||
+                e.Category == Microsoft.Win32.UserPreferenceCategory.Color ||
+                e.Category == Microsoft.Win32.UserPreferenceCategory.VisualStyle)
+            {
+                RequestTrayRefresh(false);
+            }
+        }
+
+        private void RequestTrayRefresh(bool themeChanged)
+        {
+            try
+            {
+                if (IsDisposed || !IsHandleCreated)
+                {
+                    return;
+                }
+
+                BeginInvoke(new MethodInvoker(() =>
+                {
+                    if (IsDisposed)
+                    {
+                        return;
+                    }
+
+                    if (themeChanged)
+                    {
+                        ApplyMenuTheme(ThemeManager.Current);
+                    }
+
+                    ChangeIcon(_lastTrayIconCode);
+                }));
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex);
+            }
+        }
+
+        // Lightweight: only re-render the tray icon when connection state or taskbar theme really flips.
+        private void WatchTrayIconState()
+        {
+            if (++_trayWatchTicks < 5)
+            {
+                return;
+            }
+
+            _trayWatchTicks = 0;
+
+            try
+            {
+                bool isConnected = Common.AtLeastOneSocketConnected();
+                bool isTaskbarDark = DwbIconFactory.IsTaskbarDarkTheme();
+                if (isConnected != _lastTrayConnectedState || isTaskbarDark != _lastTrayTaskbarDark)
+                {
+                    ChangeIcon(_lastTrayIconCode);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex);
+            }
+        }
+
+        private void ApplyMenuTheme(ThemePalette palette)
+        {
+            try
+            {
+                _menuRenderer.ApplyTheme(palette);
+                MainMenu.BackColor = palette.CardBg;
+                MainMenu.ForeColor = palette.Text;
+                ApplyMenuItemColors(MainMenu.Items, palette);
+
+                if (menuPairByIp != null)
+                {
+                    menuPairByIp.ForeColor = palette.Accent;
+                }
+
+                if (menuRestartAsAdmin != null && Program.HasElevatedInputPrivilege())
+                {
+                    menuRestartAsAdmin.ForeColor = palette.Success;
+                }
+
+                MainMenu.Invalidate();
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex);
+            }
+        }
+
+        private void ApplyMenuItemColors(ToolStripItemCollection items, ThemePalette palette)
+        {
+            foreach (ToolStripItem item in items)
+            {
+                if (item is ToolStripSeparator)
+                {
+                    continue;
+                }
+
+                item.ForeColor = palette.Text;
+
+                if (item is ToolStripDropDownItem dropDownItem && dropDownItem.HasDropDownItems)
+                {
+                    dropDownItem.DropDown.Renderer = _menuRenderer;
+                    dropDownItem.DropDown.BackColor = palette.CardBg;
+                    dropDownItem.DropDown.ForeColor = palette.Text;
+                    dropDownItem.DropDown.Font = MainMenu.Font;
+                    ApplyMenuItemColors(dropDownItem.DropDownItems, palette);
+                }
             }
         }
 
@@ -919,7 +1039,7 @@ namespace MouseWithoutBorders
                     NotifyIcon.Visible = true;
                 }
 
-                NotifyIcon.ShowBalloonTip(timeOutInMilliseconds, Application.ProductName, txt, icon);
+                NotifyIcon.ShowBalloonTip(timeOutInMilliseconds, "桌无界", txt, icon);
                 if (forceEvenIfHidingOldUI)
                 {
                     NotifyIcon.Visible = oldNotifyVisibility;
@@ -1082,7 +1202,7 @@ namespace MouseWithoutBorders
             if (hdc != IntPtr.Zero)
             {
                 NativeMethods.RECT r;
-                string machineMatrix = "DWB 当前处于多播模式（键鼠操作将同步到所有电脑）：";
+                string machineMatrix = "桌无界 当前处于多播模式（键鼠操作将同步到所有电脑）：";
                 r.Top = 0;
                 r.Left = Common.ScreenWidth / 5;
                 r.Right = Common.ScreenWidth - (Common.ScreenWidth / 5);
@@ -1256,7 +1376,7 @@ namespace MouseWithoutBorders
                     File.WriteAllText(logFile, log);
                     if (Common.RunOnLogonDesktop || Common.RunOnScrSaverDesktop)
                     {
-                        _ = MessageBox.Show("已生成诊断日志：" + logFile, "DWB (Desk without Borders)");
+                        _ = MessageBox.Show("已生成诊断日志：" + logFile, "桌无界");
                     }
                     else
                     {
@@ -1274,6 +1394,19 @@ namespace MouseWithoutBorders
         private void MainMenu_Opening(object sender, CancelEventArgs e)
         {
             UpdateMenu();
+
+            ThemePalette palette = ThemeManager.Current;
+            ApplyMenuTheme(palette);
+
+            try
+            {
+                DwmHelper.ApplyRoundedCorners(MainMenu.Handle, small: true);
+                DwmHelper.ApplyDarkTitleBar(MainMenu.Handle, palette.IsDark);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogDebug(ex.Message);
+            }
         }
     }
 }

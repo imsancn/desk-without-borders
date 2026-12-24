@@ -10,6 +10,7 @@ using System.Windows.Forms;
 
 using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
 {
@@ -19,7 +20,12 @@ namespace MouseWithoutBorders
         private readonly HashSet<string> _initialConnectedPeers;
         private int _initialAuthFailureCount;
         private int _dotCount;
+        private int _feedbackTicks;
+        private string _feedbackMessage;
+        private WizardBannerKind _feedbackKind;
         private bool _transitioned;
+
+        internal override int WizardStepIndex => 2;
 
         public SetupPage2b()
         {
@@ -28,7 +34,7 @@ namespace MouseWithoutBorders
 
             if (!Setting.Values.FirstRun)
             {
-                EnterSettingsButton.OverlayText = "关闭向导";
+                EnterSettingsButton.Text = "关闭向导";
             }
 
             EnsureServerKeyReady();
@@ -55,6 +61,12 @@ namespace MouseWithoutBorders
             _statusTimer?.Stop();
             _statusTimer?.Dispose();
             base.OnPageClosing();
+        }
+
+        internal override void ApplyTheme(ThemePalette palette)
+        {
+            base.ApplyTheme(palette);
+            UpdateStatusText();
         }
 
         protected override SettingsFormPage CreateBackPage()
@@ -124,7 +136,7 @@ namespace MouseWithoutBorders
 
         private void StatusTimerTick(object sender, EventArgs e)
         {
-            if (_transitioned)
+            if (_transitioned || IsDisposed)
             {
                 return;
             }
@@ -134,6 +146,11 @@ namespace MouseWithoutBorders
             {
                 NotifyPeerConnected(connected.MachineName);
                 return;
+            }
+
+            if (_feedbackTicks > 0)
+            {
+                _feedbackTicks--;
             }
 
             _dotCount = (_dotCount + 1) % 4;
@@ -157,19 +174,34 @@ namespace MouseWithoutBorders
             }
         }
 
+        private void ShowFeedback(string message, WizardBannerKind kind)
+        {
+            _feedbackMessage = message;
+            _feedbackKind = kind;
+            _feedbackTicks = 5;
+            StatusLabel.Text = message;
+            SetBanner(StatusCard, StatusLabel, kind);
+        }
+
         private void UpdateStatusText()
         {
             if (SocketStuff.ServerAuthFailureCount > _initialAuthFailureCount)
             {
-                StatusLabel.ForeColor = Color.FromArgb(255, 244, 150);
                 StatusLabel.Text = "检测到客户端尝试连接，但安全密钥不匹配！\r\n请核对客户端输入的密钥是否完全一致（区分大小写）。";
+                SetBanner(StatusCard, StatusLabel, WizardBannerKind.Warn);
+                return;
             }
-            else
+
+            if (_feedbackTicks > 0 && !string.IsNullOrEmpty(_feedbackMessage))
             {
-                StatusLabel.ForeColor = Color.White;
-                int port = Setting.Values.TcpPort;
-                StatusLabel.Text = $"正在监听端口 {port} / {port + 1}，等待客户端连接{new string('.', _dotCount)}";
+                StatusLabel.Text = _feedbackMessage;
+                SetBanner(StatusCard, StatusLabel, _feedbackKind);
+                return;
             }
+
+            int port = Setting.Values.TcpPort;
+            StatusLabel.Text = $"正在监听端口 {port} / {port + 1}，等待客户端连接{new string('.', _dotCount)}";
+            SetBanner(StatusCard, StatusLabel, WizardBannerKind.Info);
         }
 
         private void CopyToClipboard(string text, string label)
@@ -182,8 +214,7 @@ namespace MouseWithoutBorders
             try
             {
                 System.Windows.Forms.Clipboard.SetText(text);
-                StatusLabel.ForeColor = Color.FromArgb(215, 255, 215);
-                StatusLabel.Text = $"已复制{label}到剪贴板。";
+                ShowFeedback($"✓ 已复制{label}到剪贴板。", WizardBannerKind.Success);
             }
             catch (Exception ex)
             {
@@ -218,8 +249,7 @@ namespace MouseWithoutBorders
             RefreshServerInfo();
             Common.ReopenSockets(true);
 
-            StatusLabel.ForeColor = Color.FromArgb(215, 255, 215);
-            StatusLabel.Text = "已生成新的安全密钥，请同步填入客户端。";
+            ShowFeedback("✓ 已生成新的安全密钥，请同步填入客户端。", WizardBannerKind.Success);
         }
 
         private void CopyNameButtonClick(object sender, EventArgs e)

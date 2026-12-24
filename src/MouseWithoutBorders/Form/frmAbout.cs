@@ -11,25 +11,36 @@
 //     2023- Included in PowerToys.
 // </history>
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Reflection;
 using System.Windows.Forms;
 
+using MouseWithoutBorders.Controls.Fluent;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Theme;
 
 namespace MouseWithoutBorders
 {
     internal partial class FrmAbout : System.Windows.Forms.Form, IDisposable
     {
+        private readonly List<Font> _ownedFonts = new();
+        private Icon _ownedIcon;
+
         internal FrmAbout()
         {
             InitializeComponent();
-            Text = string.Format(CultureInfo.CurrentCulture, "关于 DWB ({0})", AssemblyTitle);
-            labelProductName.Text = string.Format(CultureInfo.CurrentCulture, "DWB (Desk without Borders) v{0}", Application.ProductVersion);
+            Text = "关于 桌无界";
+            labelProductName.Text = "桌无界 (Desk without Borders)";
+            labelVersion.Text = string.Format(CultureInfo.CurrentCulture, "版本 v{0}", Application.ProductVersion);
+            labelAuthor.Text = "作者 / 维护者：imsancn";
             labelCopyright.Text = "基于 Microsoft PowerToys Mouse without Borders 独立演进 (MIT 开源协议)";
-            labelCompanyName.Text = "原作者: Truong Do (Đỗ Đức Trường) | DWB 维护: imsancn";
+            labelCompanyName.Text = "原作者: Truong Do (Đỗ Đức Trường) | 桌无界维护: imsancn";
 
-            textBoxContributors.Text = "* DWB (Desk without Borders) 作者 / 维护者: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n";
+            textBoxContributors.Text = "* 桌无界 (Desk without Borders / DWB) 作者 / 维护者: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n";
             textBoxContributors.Text += "* Microsoft Garage: Quinn Hawkins, Michael Low, Joe Coplen, Nino Yuniardi, Gwyneth Marshall, David Andrews, Karen Luecking";
             textBoxContributors.Text += "\r\n* Peter Hauge\t\t- Visual Studio";
             textBoxContributors.Text += "\r\n* Bruce Dawson\t\t- Windows Fundamentals";
@@ -61,6 +72,121 @@ namespace MouseWithoutBorders
             textBoxContributors.Text += "\r\n* Paul Schmitt\t\t- WWL";
 
             textBoxContributors.Text += "\r\n\r\n* 感谢微软开源社区与所有用户！\r\n* 协议说明：使用最新 AES-GCM 加密认证协议，与旧版 Garage 2.2.1.327 不互通。";
+
+            InitializeFluentStyle();
+        }
+
+        private Font Own(Font font)
+        {
+            _ownedFonts.Add(font);
+            return font;
+        }
+
+        private void InitializeFluentStyle()
+        {
+            try
+            {
+                _ownedIcon = DwbIconFactory.CreateAppIcon();
+                Icon = _ownedIcon;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex);
+            }
+
+            Font = Own(ThemePalette.CreateUiFont(9.5F));
+            labelProductName.Font = Own(ThemePalette.CreateUiFont(14F, FontStyle.Bold));
+            labelVersion.Font = Own(ThemePalette.CreateUiFont(9.5F));
+            labelAuthor.Font = Own(ThemePalette.CreateUiFont(9.5F));
+            linkRepo.Font = Own(ThemePalette.CreateUiFont(9.5F));
+            labelContributorsTitle.Font = Own(ThemePalette.CreateUiFont(10.5F, FontStyle.Bold));
+            labelCopyright.Font = Own(ThemePalette.CreateUiFont(8.75F));
+            labelCompanyName.Font = Own(ThemePalette.CreateUiFont(8.75F));
+            textBoxContributors.Font = Own(ThemePalette.CreateUiFont(9F));
+            okButton.Font = Own(ThemePalette.CreateUiFont(10F, FontStyle.Bold));
+
+            ThemeManager.ApplyFormChrome(this);
+            ApplyThemeColors();
+            ThemeManager.ApplyThemeRecursive(this);
+            ThemeManager.ThemeChanged += ThemeManager_ThemeChanged;
+        }
+
+        private void ApplyThemeColors()
+        {
+            ThemePalette palette = ThemeManager.Current;
+            labelProductName.ForeColor = palette.Text;
+            labelVersion.ForeColor = palette.MutedText;
+            labelAuthor.ForeColor = palette.Text;
+            linkRepo.LinkColor = palette.Accent;
+            linkRepo.VisitedLinkColor = palette.Accent;
+            linkRepo.ActiveLinkColor = palette.AccentHover;
+            labelContributorsTitle.ForeColor = palette.Text;
+            labelCopyright.ForeColor = palette.MutedText;
+            labelCompanyName.ForeColor = palette.MutedText;
+        }
+
+        private void ThemeManager_ThemeChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new System.Windows.Forms.MethodInvoker(ApplyCurrentTheme));
+                }
+                catch (InvalidOperationException)
+                {
+                    // Form is closing.
+                }
+
+                return;
+            }
+
+            ApplyCurrentTheme();
+        }
+
+        private void ApplyCurrentTheme()
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            ThemeManager.ApplyFormChrome(this);
+            ApplyThemeColors();
+            ThemeManager.ApplyThemeRecursive(this);
+            Invalidate(true);
+        }
+
+        private void DisposeFluentResources()
+        {
+            ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
+
+            // Fonts / icon are released once the controls using them are gone (see base.Dispose ordering in Designer).
+            _ownedIcon?.Dispose();
+            _ownedIcon = null;
+            foreach (Font font in _ownedFonts)
+            {
+                font.Dispose();
+            }
+
+            _ownedFonts.Clear();
+        }
+
+        private void LinkRepo_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
+        {
+            try
+            {
+                _ = Process.Start(new ProcessStartInfo("https://github.com/imsancn/desk-without-borders") { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex);
+            }
         }
 
         internal static string AssemblyTitle
@@ -122,6 +248,94 @@ namespace MouseWithoutBorders
         private void FrmAbout_FormClosed(object sender, FormClosedEventArgs e)
         {
             Common.AboutForm = null;
+        }
+
+        /// <summary>
+        /// Hero card: paints the 56x56 infinity app tile and the rounded feature pills.
+        /// </summary>
+        internal sealed class AboutHeroCard : FluentCard
+        {
+            private static readonly string[] PillTexts =
+            {
+                "ECDH P-256 + HKDF",
+                "AES-256-GCM",
+                "PBKDF2-SHA512 (100k)",
+                "MIT License",
+            };
+
+            private readonly Font _pillFont = ThemePalette.CreateUiFont(8.5F, FontStyle.Bold);
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+
+                ThemePalette palette = ThemeManager.Current;
+                Graphics g = e.Graphics;
+                float s = DeviceDpi / 96F;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+                DwbIconFactory.DrawInfinityAppTile(g, new RectangleF(20F * s, 20F * s, 56F * s, 56F * s));
+
+                float margin = 20F * s;
+                float h = 24F * s;
+                float gap = 8F * s;
+                float x = margin;
+                float y = 138F * s;
+                float maxX = Width - margin;
+
+                for (int i = 0; i < PillTexts.Length; i++)
+                {
+                    string text = PillTexts[i];
+                    Size ts = TextRenderer.MeasureText(g, text, _pillFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                    float w = ts.Width + (24F * s);
+                    if (x + w > maxX && x > margin)
+                    {
+                        x = margin;
+                        y += h + gap;
+                    }
+
+                    bool isLicense = i == PillTexts.Length - 1;
+                    Color fill = isLicense ? palette.SuccessBg : palette.AccentSoft;
+                    Color fore = isLicense ? palette.Success : palette.Accent;
+                    var rect = new RectangleF(x, y, w, h);
+                    using (GraphicsPath path = RoundedPill(rect))
+                    using (var brush = new SolidBrush(fill))
+                    {
+                        g.FillPath(brush, path);
+                    }
+
+                    TextRenderer.DrawText(
+                        g,
+                        text,
+                        _pillFont,
+                        Rectangle.Round(rect),
+                        fore,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+
+                    x += w + gap;
+                }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    _pillFont.Dispose();
+                }
+
+                base.Dispose(disposing);
+            }
+
+            private static GraphicsPath RoundedPill(RectangleF r)
+            {
+                float d = r.Height;
+                var path = new GraphicsPath();
+                path.AddArc(r.X, r.Y, d, d, 90, 180);
+                path.AddArc(r.Right - d, r.Y, d, d, 270, 180);
+                path.CloseFigure();
+                return path;
+            }
         }
     }
 }

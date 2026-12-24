@@ -37,7 +37,7 @@ internal static class PairingManager
                 Setting.Values.PauseInstantSaving = false;
             }
 
-            Setting.Values.SaveSettings();
+            Setting.Values.SaveSettings(synchronous: true);
         }
         else
         {
@@ -271,7 +271,7 @@ internal static class PairingManager
             return new PairingResult
             {
                 Outcome = PairingOutcome.ConnectionFailed,
-                ErrorMessage = $"连接 {resolvedIp}:{port} 超时。请确认对方已启动 DWB、两台电脑处于同一局域网，且防火墙已放行端口 {port - 1}-{port}。",
+                ErrorMessage = $"连接 {resolvedIp}:{port} 超时。请确认对方已启动桌无界、两台电脑处于同一局域网，且防火墙已放行端口 {port - 1}-{port}。",
             };
         }
         catch (SocketException ex)
@@ -279,7 +279,7 @@ internal static class PairingManager
             return new PairingResult
             {
                 Outcome = PairingOutcome.ConnectionFailed,
-                ErrorMessage = $"无法连接到 {resolvedIp}:{port}（{ex.SocketErrorCode}）。请确认对方已启动 DWB，且防火墙已放行端口 {port - 1}-{port}。",
+                ErrorMessage = $"无法连接到 {resolvedIp}:{port}（{ex.SocketErrorCode}）。请确认对方已启动桌无界，且防火墙已放行端口 {port - 1}-{port}。",
             };
         }
 
@@ -349,7 +349,7 @@ internal static class PairingManager
             Setting.Values.PauseInstantSaving = false;
         }
 
-        Setting.Values.SaveSettings();
+        Setting.Values.SaveSettings(synchronous: true);
         SocketStuff.ResetClientDiagnostics();
     }
 
