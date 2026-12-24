@@ -18,6 +18,7 @@ using System.Windows.Forms;
 // </history>
 using MouseWithoutBorders.Class;
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 
 [module: SuppressMessage("Microsoft.Globalization", "CA1300:SpecifyMessageBoxOptions", Scope = "member", Target = "MouseWithoutBorders.frmInputCallback.#InstallKeyboardAndMouseHook()", Justification = "Dotnet port with style preservation")]
 
@@ -197,8 +198,8 @@ namespace MouseWithoutBorders
             catch (Win32Exception e)
             {
                 _ = MessageBox.Show(
-                    "Error installing Mouse/keyboard hook, error code: " + e.ErrorCode,
-                    Application.ProductName,
+                    Loc.F("安装键鼠钩子失败，错误代码：{0}", "Error installing mouse/keyboard hook, error code: {0}", e.ErrorCode),
+                    Loc.AppName,
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
                 Common.MainForm.Quit(false, false); // we are [STAThread] :)

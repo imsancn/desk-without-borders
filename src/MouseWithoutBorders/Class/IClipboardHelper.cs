@@ -143,7 +143,11 @@ namespace MouseWithoutBorders
                     if (Setting.Values.FirstCtrlShiftS)
                     {
                         Setting.Values.FirstCtrlShiftS = false;
-                        Common.ShowToolTip("Selective screen capture has been triggered, you can change the hotkey on the Settings form.", 10000);
+                        Common.ShowToolTip(
+                            Loc.T(
+                                "已触发区域截图，可在设置窗口修改快捷键。",
+                                "Selective screen capture has been triggered. You can change the hotkey in Settings."),
+                            10000);
                     }
                 }
                 else if (log.StartsWith("Trace:", StringComparison.InvariantCulture))

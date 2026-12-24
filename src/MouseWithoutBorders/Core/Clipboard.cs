@@ -805,8 +805,8 @@ internal static class Clipboard
                 dataSize,
                 remoteMachine));
             Common.ShowToolTip(
-                string.Format(
-                    CultureInfo.CurrentCulture,
+                Loc.F(
+                    "正在从 {1} 接收 {0}...",
                     "Receiving {0} from {1}...",
                     Path.GetFileName(fileName),
                     remoteMachine),
@@ -932,8 +932,8 @@ internal static class Clipboard
             }
 
             Common.ShowToolTip(
-                string.Format(
-                    CultureInfo.CurrentCulture,
+                Loc.F(
+                    "正在从 {1} 接收 {0}...",
                     "Receiving {0} from {1}...",
                     Path.GetFileName(fileName),
                     remoteMachine),
@@ -952,7 +952,11 @@ internal static class Clipboard
                     });
                 }
 
-                string text = string.Format(CultureInfo.CurrentCulture, "{0}KB received: {1}", m.Length / 1024, Path.GetFileName(fileName));
+                string text = Loc.F(
+                    "已接收 {0}KB：{1}",
+                    "{0}KB received: {1}",
+                    m.Length / 1024,
+                    Path.GetFileName(fileName));
 
                 Common.DoSomethingInUIThread(() =>
                 {
@@ -984,20 +988,18 @@ internal static class Clipboard
                 if (fileName.StartsWith("image", StringComparison.CurrentCultureIgnoreCase))
                 {
                     SetImage(m, Revision);
-                    toolTipText = string.Format(
-                        CultureInfo.CurrentCulture,
-                        "{0} {1} from {2} is in Clipboard.",
+                    toolTipText = Loc.F(
+                        "已从 {1} 接收图片（{0}）并写入剪贴板。",
+                        "{0} image from {1} is in Clipboard.",
                         sizeText,
-                        "image",
                         remoteMachine);
                 }
                 else if (fileName.StartsWith("text", StringComparison.CurrentCultureIgnoreCase))
                 {
-                    toolTipText = string.Format(
-                        CultureInfo.CurrentCulture,
-                        "{0} {1} from {2} is in Clipboard.",
+                    toolTipText = Loc.F(
+                        "已从 {1} 接收文本（{0}）并写入剪贴板。",
+                        "{0} text from {1} is in Clipboard.",
                         sizeText,
-                        "text",
                         remoteMachine);
                     SetClipboardData(m, Revision);
                 }
@@ -1005,8 +1007,8 @@ internal static class Clipboard
                 {
                     if (postAct.Equals("desktop", StringComparison.OrdinalIgnoreCase))
                     {
-                        toolTipText = string.Format(
-                            CultureInfo.CurrentCulture,
+                        toolTipText = Loc.F(
+                            "已从 {2} 接收文件 {1}（{0}）！",
                             "{0} {1} received from {2}!",
                             sizeText,
                             Path.GetFileName(fileName),
@@ -1027,8 +1029,8 @@ internal static class Clipboard
                         m.Close();
                         m = null;
                         Common.OpenImage(tempFile);
-                        toolTipText = string.Format(
-                            CultureInfo.CurrentCulture,
+                        toolTipText = Loc.F(
+                            "已从 {2} 接收截图 {1}（{0}）并在画图中打开。",
                             "{0} {1} from {2} is in Mspaint.",
                             sizeText,
                             Path.GetFileName(tempFile),
@@ -1041,8 +1043,8 @@ internal static class Clipboard
                             tempFile,
                         };
                         Clipboard.SetFileDropList(filePaths);
-                        toolTipText = string.Format(
-                            CultureInfo.CurrentCulture,
+                        toolTipText = Loc.F(
+                            "已从 {2} 接收文件 {1}（{0}）并写入剪贴板。",
                             "{0} {1} from {2} is in Clipboard.",
                             sizeText,
                             Path.GetFileName(fileName),

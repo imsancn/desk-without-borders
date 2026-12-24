@@ -275,8 +275,10 @@ internal static class Receiver
                 string newMachine = MachineStuff.AddToMachinePool(package);
                 if (Setting.Values.MachineMatrixString == null)
                 {
-                    string tip = newMachine + " saying Hello!";
-                    tip += "\r\n Right Click to setup your machine Matrix";
+                    string tip = Localization.Loc.F(
+                        "{0} 已发来问候！\r\n请右键系统托盘图标配置设备矩阵。",
+                        "{0} is saying Hello!\r\nRight-click the tray icon to set up your machine matrix.",
+                        newMachine);
                     Common.ShowToolTip(tip, logText: Logger.MaskName(newMachine) + " saying Hello!");
                 }
 

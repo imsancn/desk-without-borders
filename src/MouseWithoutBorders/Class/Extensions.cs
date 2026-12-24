@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.IO;
 
 using MouseWithoutBorders.Core;
+using MouseWithoutBorders.Localization;
 
 // Disable the warning to preserve original code
 #pragma warning disable CA1716
@@ -45,7 +46,14 @@ namespace MouseWithoutBorders.Class
                 {
                     string log = $"The process {processName} (PID={processId}) could not be terminated, error: {e.Message}";
                     Logger.TelemetryLogTrace(log, SeverityLevel.Error);
-                    Common.ShowToolTip(log, 5000);
+                    Common.ShowToolTip(
+                        Loc.F(
+                            "无法结束进程 {0} (PID={1})：{2}",
+                            "The process {0} (PID={1}) could not be terminated, error: {2}",
+                            processName,
+                            processId,
+                            e.Message),
+                        5000);
 
                     if (!keepTrying)
                     {

@@ -511,7 +511,7 @@ namespace MouseWithoutBorders.Class
 
                 if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
                 {
-                    Common.MainForm.SetTrayIconText("Not physical console session.");
+                    Common.MainForm.SetTrayIconText(Loc.T("当前不是物理控制台会话。", "Not physical console session."));
                     if (byUser)
                     {
                         Common.ShowToolTip(Loc.T("当前不是物理控制台会话。", "Not a physical console session."), 5000);
@@ -1307,7 +1307,15 @@ namespace MouseWithoutBorders.Class
 
                         Logger.LogDebug("Using both user-defined Name-to-IP mappings and DNS result for " + Logger.MaskName(machineName));
 
-                        Common.ShowToolTip("Using both user-defined Name-to-IP mappings and DNS result for " + machineName, 3000, ToolTipIcon.Info, false, logText: "Using both user-defined Name-to-IP mappings and DNS result for " + Logger.MaskName(machineName));
+                        Common.ShowToolTip(
+                            Loc.F(
+                                "同时使用自定义 IP 映射与 DNS 解析结果连接 {0}",
+                                "Using both user-defined Name-to-IP mappings and DNS result for {0}",
+                                machineName),
+                            3000,
+                            ToolTipIcon.Info,
+                            false,
+                            logText: "Using both user-defined Name-to-IP mappings and DNS result for " + Logger.MaskName(machineName));
 
                         if (CheckForSameSubNet(validatedAddresses, machineName))
                         {
