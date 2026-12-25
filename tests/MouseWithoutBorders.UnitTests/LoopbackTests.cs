@@ -128,6 +128,12 @@ internal static partial class Program
             Check(peer.Src == (ID)1 && peer.MachineName == "A" && reply.Src == (ID)2 && reply.MachineName == "B");
             fromClient.MessageStream.Write(Frame(Motion(22), 101));
             Check(SocketStuff.TcpReceiveData(fromServer, out _).Md.X == 22);
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            {
+                TcpConnectionStats? stats = TcpConnectionStats.Read(client);
+                Check(stats is { BytesOut: >= 50, BytesIn: > 0 }, "SIO_TCP_INFO did not report the connected stream");
+                Console.WriteLine($"TCP_INFO TX={stats.Value.BytesOut} RX={stats.Value.BytesIn} retransmitted={stats.Value.BytesRetrans}");
+            }
 
             // Retirement must unblock an outstanding read on this exact socket.
             using var reading = new ManualResetEventSlim();
@@ -148,6 +154,7 @@ internal static partial class Program
             Check(reading.Wait(2000));
             fromServer.Retire();
             Check(blocked.Wait(2000) && blocked.Result && !fromServer.Available);
+            Check(TcpConnectionStats.Read(server) == null);
             Console.WriteLine($"Identified {address.AddressFamily} (dual={dualMode}), prefix restored, read canceled");
         }
     }
@@ -363,6 +370,13 @@ internal static partial class Program
         {
             Console.WriteLine("Independent TCP load on loopback");
             SyntheticInput(new PeerSession(), ready);
+            // Run both paths against the same independent stream. Keep
+            // recovery time separate from the time spent stalled upstream.
+            using var link = new Loopback(bulk: false);
+            foreach (var (txBatch, rxBatch) in new[] { (false, false), (true, false), (false, true), (true, true) })
+            {
+                MeasureBurstRecovery(link, txBatch, rxBatch);
+            }
         }
         finally
         {
@@ -372,6 +386,112 @@ internal static partial class Program
 
         Check(receive.Result > 0 && send.Result == receive.Result);
         Console.WriteLine($"Independent stream received {receive.Result / (double)MiB:F1} MiB");
+    }
+
+    private static void MeasureBurstRecovery(Loopback link, bool txBatch, bool rxBatch)
+    {
+        // Hold a writer until 192 moves and a click are pending. No user
+        // input: model 0.40 ms per delta plus 0.20 ms per desktop call.
+        const int count = 192;
+        using var blocked = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        int writes = 0, injections = 0, delivered = 0;
+        Exception failure = null;
+        var writer = new OutboundInputDispatcher((bytes, _) =>
+        {
+            if (writes++ == 0)
+            {
+                blocked.Set();
+                Check(release.Wait(2000));
+            }
+
+            link.Sender.Write(bytes);
+        }, error => failure = error, batchMoves: txBatch);
+        try
+        {
+            Check(writer.Enqueue(new MessagePacket { Type = PackageType.Hi }, 0) && blocked.Wait(2000));
+            for (int i = 0; i < count; i++)
+            {
+                var move = Motion(i < count / 2 ? 1 : -1);
+                move.Id = i + 1;
+                Check(writer.Enqueue(move, 1, MoveKind.Relative));
+            }
+
+            Check(writer.Enqueue(Button(WM.WM_LBUTTONDOWN), 1) && writer.Enqueue(Button(WM.WM_LBUTTONUP), 1));
+            var fence = writer.FenceAsync();
+            var peer = new PeerSession();
+            var reader = new MessageFrameReader();
+            var cursor = new Point(500, 500);
+            var bounds = new MyRectangle { Right = 1920, Bottom = 1080 };
+            int Submit(ReadOnlySpan<MOUSEDATA> moves, bool relative)
+            {
+                injections++;
+                long deadline = Stopwatch.GetTimestamp() + (2 * moves.Length + 1) * Stopwatch.Frequency / 5000;
+                foreach (var move in moves)
+                {
+                    var native = InputSimulation.MoveInput64(move, relative);
+                    Check(native.mi.dx == (delivered++ < count / 2 ? 1 : -1));
+                    cursor.X += native.mi.dx;
+                }
+
+                while (Stopwatch.GetTimestamp() < deadline)
+                {
+                    System.Threading.Thread.SpinWait(16);
+                }
+
+                return moves.Length;
+            }
+
+            var group = new ReceivedMouseMoves(packets => SimulateMoves(packets, peer, ref cursor, bounds, Submit));
+
+            long start = Stopwatch.GetTimestamp();
+            release.Set();
+            Check(reader.Read(link.Receiver).Type == PackageType.Hi);
+            int seen = 0, clicks = 0;
+            while (clicks < 2)
+            {
+                DATA item = reader.Read(link.Receiver);
+                long drain = Stopwatch.GetTimestamp();
+                int frames = 0;
+                do
+                {
+                    if (item.Packet.IsMove)
+                    {
+                        Check(item.Id == ++seen);
+                    }
+
+                    if (!rxBatch || !group.TryQueue(item, (ID)1, (ID)2, link.Receiver.BufferedBytes))
+                    {
+                        if (item.Packet.IsMove)
+                        {
+                            Check(peer.Accept(item.Packet, Environment.TickCount64));
+                            Submit(new ReadOnlySpan<MOUSEDATA>(in item.Md), true);
+                        }
+                        else
+                        {
+                            Check(delivered == count && cursor.X == 500, "Click overtook pending motion");
+                            Check(item.Md.dwFlags == (clicks++ == 0 ? WM.WM_LBUTTONDOWN : WM.WM_LBUTTONUP));
+                        }
+                    }
+                }
+                while (++frames < MessageFrameReader.BatchLimit && Stopwatch.GetElapsedTime(drain).TotalMilliseconds < 2 &&
+                    reader.TryReadBufferedMessage(link.Receiver, out item));
+                group.Flush();
+            }
+
+            double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            Check(fence.WaitAsync(TimeSpan.FromSeconds(3)).Result && failure == null, failure?.ToString());
+            Check(seen == count && delivered == count && clicks == 2);
+            Check(writes == (txBatch ? 15 : count + 3));
+            Check(rxBatch ? injections < count : injections == count);
+            Console.WriteLine($"Recovery txBatch={txBatch} rxBatch={rxBatch}, 192 moves + click, TCP writes={writes}, simulated calls={injections}, tail={ms:F2} ms");
+        }
+        finally
+        {
+            release.Set();
+            writer.Stop();
+            Check(writer.Join(2000));
+        }
     }
 
     private static Task<bool> RunTransfer(CancellationToken token, Func<bool> work)
@@ -487,8 +607,8 @@ internal static partial class Program
     {
         const int count = 1500;
         using var channels = new Loopback(bulk: false);
-        var wait = new long[count];
-        var send = new long[count];
+        var wait = new List<long>(count);
+        var send = new List<long>(count);
         var started = new long[count];
         var delivery = new long[count];
         var offer = new long[count];
@@ -500,15 +620,16 @@ internal static partial class Program
             channels.Sender.Write(frame);
             if (sent > 0)
             {
-                send[sent - 1] = Stopwatch.GetTimestamp() - time;
-                wait[sent - 1] = queued;
-                if (Math.Max(queued, send[sent - 1]) >= Stopwatch.Frequency / 200)
+                long duration = Stopwatch.GetTimestamp() - time;
+                send.Add(duration);
+                wait.Add(queued);
+                if (Math.Max(queued, duration) >= Stopwatch.Frequency / 200)
                 {
                     peer.MarkDelay();
                 }
             }
 
-            sent++;
+            sent += frame.Length / Package.PACKAGE_SIZE;
         }, e => fault = e);
         try
         {
@@ -568,10 +689,10 @@ internal static partial class Program
 
             long last = Stopwatch.GetTimestamp();
             Check(writer.FenceAsync().WaitAsync(TimeSpan.FromSeconds(5)).Result && read.Wait(5000) && sent == count + 1, fault?.Message);
-            Console.WriteLine($"1 kHz synthetic input, {count} frames delivered in order");
+            Console.WriteLine($"1 kHz synthetic input, {count} frames delivered in order, {send.Count} writes");
             Console.WriteLine(Distribution("Offer", offer));
-            Console.WriteLine(Distribution("Queue", wait));
-            Console.WriteLine(Distribution("Write", send));
+            Console.WriteLine(Distribution("Queue", wait.ToArray()));
+            Console.WriteLine(Distribution("Write", send.ToArray()));
             long tail = Math.Max(0, started[^1] + delivery[^1] - last);
             Console.WriteLine(Distribution("Enqueue to read", delivery));
             Console.WriteLine($"Release of final enqueue to last read {tail * 1000.0 / Stopwatch.Frequency:F3} ms");

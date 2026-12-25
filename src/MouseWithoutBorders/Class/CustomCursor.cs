@@ -71,9 +71,20 @@ namespace MouseWithoutBorders.Class
         internal static void ShowFakeMouseCursor(int x, int y)
         {
             bool hide = x == int.MinValue || y == int.MinValue || !Setting.Values.DrawMouse;
-            if (hide && CursorUpdate.IsIdle && Common.MouseCursorForm == null)
+            if (CursorUpdate.IsIdle && Common.MouseCursorForm == null)
             {
-                return;
+                if (hide)
+                {
+                    return;
+                }
+
+                // The hook thread also handles injected movement. Avoid posting
+                // a no-op to its message pump for every visible system cursor.
+                var info = new NativeMethods.CURSORINFO { cbSize = Marshal.SizeOf<NativeMethods.CURSORINFO>() };
+                if (NativeMethods.GetCursorInfo(ref info) && info.flags == 1)
+                {
+                    return;
+                }
             }
 
             CursorUpdate.Post(Common.InputCallbackForm, hide ? new Point(int.MinValue, int.MinValue) : new Point(x, y));

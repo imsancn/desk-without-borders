@@ -30,21 +30,30 @@ internal static class DwbIconFactory
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
-    internal static bool IsTaskbarDarkTheme()
+    internal static bool IsTaskbarDarkTheme(string userSid = null)
     {
         try
         {
-            using RegistryKey key = Registry.CurrentUser.OpenSubKey(PersonalizeKeyPath);
-            if (key != null)
+            RegistryKey key = null;
+            if (!string.IsNullOrEmpty(userSid))
             {
-                if (key.GetValue("SystemUsesLightTheme") is int sysLight)
-                {
-                    return sysLight == 0;
-                }
+                key = Registry.Users.OpenSubKey($@"{userSid}\{PersonalizeKeyPath}");
+            }
 
-                if (key.GetValue("AppsUseLightTheme") is int appsLight)
+            key ??= Registry.CurrentUser.OpenSubKey(PersonalizeKeyPath);
+            using (key)
+            {
+                if (key != null)
                 {
-                    return appsLight == 0;
+                    if (key.GetValue("SystemUsesLightTheme") is int sysLight)
+                    {
+                        return sysLight == 0;
+                    }
+
+                    if (key.GetValue("AppsUseLightTheme") is int appsLight)
+                    {
+                        return appsLight == 0;
+                    }
                 }
             }
         }

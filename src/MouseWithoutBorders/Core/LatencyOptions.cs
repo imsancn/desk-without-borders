@@ -6,6 +6,8 @@ namespace MouseWithoutBorders.Core;
 internal static class LatencyOptions
 {
     internal static readonly bool MergeMoves = Environment.GetEnvironmentVariable("DWB_MERGE_MOVES") == "1";
+    internal static readonly bool BatchReceivedMoves = Environment.GetEnvironmentVariable("DWB_RX_BATCH") != "0";
+    internal static readonly bool BatchQueuedMoves = Environment.GetEnvironmentVariable("DWB_TX_BATCH") != "0";
     internal static readonly bool Qos = Environment.GetEnvironmentVariable("DWB_QWAVE") == "1";
     private static readonly string Buffers = Environment.GetEnvironmentVariable("DWB_TUNE_BUFFERS");
     internal static readonly bool TuneSendBuffer = Buffers != "0";

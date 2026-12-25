@@ -26,6 +26,7 @@ internal sealed class OutboundInputDispatcher
     internal const int Capacity = 256;
     internal const int MaxQueueAgeMs = 500;
     internal const int MaxInterleaved = 80; // Legacy receivers truncate after 100.
+    internal const int MovesPerWrite = 16;
     private const int ReleaseReserve = 32;
     private const int ClipboardBatchSize = 8192;
     private const int MaxPendingCopies = 4;
@@ -35,6 +36,7 @@ internal sealed class OutboundInputDispatcher
     private readonly Action<Exception> failed;
     private readonly System.Threading.Thread worker;
     private readonly bool mergeMoves;
+    private readonly bool batchMoves;
     private readonly HashSet<int> pressed = new();
     private int head;
     private int count;
@@ -46,11 +48,12 @@ internal sealed class OutboundInputDispatcher
         MessagePacket Packet, long Generation, MoveKind Kind, long QueuedAt,
         byte[] Clipboard = null, TaskCompletionSource<bool> Completion = null);
 
-    internal OutboundInputDispatcher(SendFrames send, Action<Exception> failed, bool mergeMoves = false)
+    internal OutboundInputDispatcher(SendFrames send, Action<Exception> failed, bool mergeMoves = false, bool? batchMoves = null)
     {
         this.send = send;
         this.failed = failed;
         this.mergeMoves = mergeMoves;
+        this.batchMoves = batchMoves ?? LatencyOptions.BatchQueuedMoves;
         worker = new System.Threading.Thread(Run)
         {
             IsBackground = true,
@@ -281,11 +284,13 @@ internal sealed class OutboundInputDispatcher
     {
         TaskCompletionSource<bool> writing = null;
         byte[] buffer = new byte[ClipboardBatchSize];
+        Span<MessagePacket> following = stackalloc MessagePacket[MovesPerWrite - 1];
         try
         {
             while (true)
             {
                 Entry entry;
+                int extra = 0;
                 lock (gate)
                 {
                     while (count == 0 && !stopped)
@@ -299,6 +304,25 @@ internal sealed class OutboundInputDispatcher
                     }
 
                     entry = Take();
+                    // Reuse the record packing already used by clipboard
+                    // messages. Never wait to fill a record, merge deltas,
+                    // consume a fence or cross a switch/gesture boundary.
+                    if (batchMoves && count >= 3 && entry.Packet.IsMove &&
+                        entry.Kind != MoveKind.Anchor && entry.Completion == null)
+                    {
+                        while (count > 0 && extra < following.Length)
+                        {
+                            ref readonly Entry next = ref ring[head];
+                            if (!next.Packet.IsMove || next.Kind != entry.Kind || next.Generation != entry.Generation ||
+                                next.Packet.Src != entry.Packet.Src || next.Packet.Des != entry.Packet.Des ||
+                                next.Completion != null || next.QueuedAt < entry.QueuedAt)
+                            {
+                                break;
+                            }
+
+                            following[extra++] = Take().Packet;
+                        }
+                    }
                 }
 
                 writing = entry.Completion;
@@ -312,7 +336,7 @@ internal sealed class OutboundInputDispatcher
                 }
                 else if (entry.Packet.Type != 0)
                 {
-                    SendOne(entry, buffer);
+                    SendInputRecord(entry, buffer, following[..extra]);
                 }
 
                 writing?.TrySetResult(!IsStopped);
@@ -334,9 +358,8 @@ internal sealed class OutboundInputDispatcher
         }
     }
 
-    private void SendOne(in Entry entry, Span<byte> buffer)
+    private void SendInputRecord(in Entry entry, Span<byte> buffer, ReadOnlySpan<MessagePacket> following = default)
     {
-        var packet = entry.Packet;
         if (IsStopped)
         {
             return;
@@ -345,13 +368,24 @@ internal sealed class OutboundInputDispatcher
         // A trickling socket can make progress on every write without ever
         // hitting the TCP send timeout. Never replay old gestures on recovery.
         long waited = Stopwatch.GetTimestamp() - entry.QueuedAt;
-        if (packet.Type is PackageType.Mouse or PackageType.Keyboard or PackageType.MachineSwitched &&
+        if (entry.Packet.Type is PackageType.Mouse or PackageType.Keyboard or PackageType.MachineSwitched &&
             waited >= Stopwatch.Frequency * MaxQueueAgeMs / 1000)
         {
             throw new IOException("Queued input expired; closing the stalled connection.");
         }
 
-        if (entry.Kind == MoveKind.Relative)
+        int used = EncodeFrame(entry.Packet, entry.Kind, buffer);
+        foreach (ref readonly var next in following)
+        {
+            used += EncodeFrame(next, entry.Kind, buffer[used..]);
+        }
+
+        send(buffer[..used], waited);
+    }
+
+    private static int EncodeFrame(MessagePacket packet, MoveKind kind, Span<byte> buffer)
+    {
+        if (kind == MoveKind.Relative)
         {
             packet.Md.X = EncodeDelta(packet.Md.X);
             packet.Md.Y = EncodeDelta(packet.Md.Y);
@@ -359,7 +393,7 @@ internal sealed class OutboundInputDispatcher
 
         Span<byte> frame = buffer[..packet.WriteTo(buffer)];
         SocketStuff.PrepareMessageFrame(frame);
-        send(frame, waited);
+        return frame.Length;
     }
 
     private static int EncodeDelta(int raw) => checked(raw + (raw < 0 ? -Event.MOVE_MOUSE_RELATIVE : Event.MOVE_MOUSE_RELATIVE));
@@ -413,7 +447,7 @@ internal sealed class OutboundInputDispatcher
                     input = Take();
                 }
 
-                SendOne(input, buffer);
+                SendInputRecord(input, buffer);
                 interleaved++;
             }
         }

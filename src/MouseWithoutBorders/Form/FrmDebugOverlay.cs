@@ -272,7 +272,7 @@ internal sealed class FrmDebugOverlay : System.Windows.Forms.Form, IThemeAware
         {
             _healthColor = p.Error;
         }
-        else if ((snap.CurrentRttMs.HasValue && snap.CurrentRttMs.Value >= 15) || snap.RxBacklogFrames >= 20 || snap.SendMaxMs >= 10 || snap.UsingHookFallback)
+        else if ((snap.CurrentRttMs.HasValue && snap.CurrentRttMs.Value >= 15) || snap.RxBacklogFrames >= 20 || snap.IntervalSendMaxMs >= 10 || snap.UsingHookFallback)
         {
             _healthColor = p.Warn;
         }
@@ -304,8 +304,8 @@ internal sealed class FrmDebugOverlay : System.Windows.Forms.Form, IThemeAware
         _rowVals[1].ForeColor = snap.RxBacklogFrames >= 100 ? p.Error : (snap.RxBacklogFrames >= 20 ? p.Warn : p.Text);
 
         // Row 2: Send latency
-        _rowVals[2].Text = Loc.F("均 {0:F2}ms  峰 {1:F2}  慢 {2}", "avg {0:F2}ms  pk {1:F2}  slow {2}", snap.SendAvgMs, snap.SendMaxMs, snap.SlowSend5ms);
-        _rowVals[2].ForeColor = snap.SendMaxMs >= 20 ? p.Error : (snap.SendMaxMs >= 5 ? p.Warn : p.Text);
+        _rowVals[2].Text = Loc.F("本次峰 {0:F2}ms  历史峰 {1:F2}", "peak {0:F2}ms  max {1:F2}", snap.IntervalSendMaxMs, snap.SendMaxMs);
+        _rowVals[2].ForeColor = snap.IntervalSendMaxMs >= 20 ? p.Error : (snap.IntervalSendMaxMs >= 5 ? p.Warn : p.Text);
 
         // Row 3: Throughput
         _rowVals[3].Text = Loc.F("TX {0}/s  RX {1}/s  去重 {2}/s", "TX {0}/s  RX {1}/s  dup {2}/s", snap.TxTotalPerSec, snap.RxTotalPerSec, snap.DupSkippedPerSec);

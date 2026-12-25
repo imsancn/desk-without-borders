@@ -84,13 +84,93 @@ namespace MouseWithoutBorders.Class
         private static bool shiftDown;
 
         // SendInput carries our marker in the event itself. WinRT moves
-        // expose no marker, so match only an injected motion for a short
-        // window. A real click, key or mouse move cannot consume it.
-        private static long winRtMoveUntil;
+        // expose no marker, so track a bounded count of pending injected
+        // motions with an expiry window. A real click, key, mouse move or
+        // differently marked event cannot consume it.
+        private const int MaxPendingWinRtMoves = 256;
+        private const long WinRtMoveWindowMs = 200;
+        private static long winRtMoveState;
 
-        internal static void ExpectWinRtMove() => Volatile.Write(ref winRtMoveUntil, Environment.TickCount64 + 100);
+        internal static void ExpectWinRtMove(int count = 1)
+        {
+            if (count <= 0)
+            {
+                return;
+            }
 
-        internal static void CancelWinRtMove() => Volatile.Write(ref winRtMoveUntil, 0);
+            long now = Environment.TickCount64;
+            long deadline = now + WinRtMoveWindowMs;
+            while (true)
+            {
+                long current = Volatile.Read(ref winRtMoveState);
+                long currentDeadline = current >>> 16;
+                int pending = currentDeadline > now ? (int)(current & 0xFFFF) : 0;
+                int nextPending = Math.Min(MaxPendingWinRtMoves, pending + count);
+                long next = (deadline << 16) | (uint)nextPending;
+                if (Interlocked.CompareExchange(ref winRtMoveState, next, current) == current)
+                {
+                    return;
+                }
+            }
+        }
+
+        internal static void CancelWinRtMove(int count = 1)
+        {
+            if (count <= 0)
+            {
+                return;
+            }
+
+            long now = Environment.TickCount64;
+            while (true)
+            {
+                long current = Volatile.Read(ref winRtMoveState);
+                if (current == 0)
+                {
+                    return;
+                }
+
+                long currentDeadline = current >>> 16;
+                int nextPending = currentDeadline > now ? Math.Max(0, (int)(current & 0xFFFF) - count) : 0;
+                long next = nextPending == 0 ? 0 : (currentDeadline << 16) | (uint)nextPending;
+                if (Interlocked.CompareExchange(ref winRtMoveState, next, current) == current)
+                {
+                    return;
+                }
+            }
+        }
+
+        private static bool ConsumeWinRtMove()
+        {
+            long now = Environment.TickCount64;
+            while (true)
+            {
+                long current = Volatile.Read(ref winRtMoveState);
+                if (current == 0)
+                {
+                    return false;
+                }
+
+                long currentDeadline = current >>> 16;
+                int pending = (int)(current & 0xFFFF);
+                if (pending <= 0 || currentDeadline <= now)
+                {
+                    if (Interlocked.CompareExchange(ref winRtMoveState, 0, current) == current)
+                    {
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                int nextPending = pending - 1;
+                long next = nextPending == 0 ? 0 : (currentDeadline << 16) | (uint)nextPending;
+                if (Interlocked.CompareExchange(ref winRtMoveState, next, current) == current)
+                {
+                    return true;
+                }
+            }
+        }
 
         internal static bool IsOwnMouseInput(in MouseLLHookStruct mouse, int message)
         {
@@ -101,7 +181,7 @@ namespace MouseWithoutBorders.Class
             }
 
             return mouse.DwExtraInfo == InputSimulation.InjectionMarker ||
-                (message == WM.WM_MOUSEMOVE && Interlocked.Exchange(ref winRtMoveUntil, 0) > Environment.TickCount64);
+                (message == WM.WM_MOUSEMOVE && mouse.DwExtraInfo == IntPtr.Zero && ConsumeWinRtMove());
         }
 
         internal static bool IsOwnKeyInput(in KeyboardHookStruct key) =>

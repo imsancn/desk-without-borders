@@ -221,7 +221,7 @@ internal static class Launch
                 pEnv = IntPtr.Zero;
             }
 
-            _ = NativeMethods.CreateProcessAsUser(
+            bool created = NativeMethods.CreateProcessAsUser(
                 hUserTokenDup,        // client's access token
                 null,                   // file to execute
                 commandLineWithArg,     // command line
@@ -234,15 +234,29 @@ internal static class Launch
                 ref si,                 // pointer to STARTUPINFO structure
                 out NativeMethods.PROCESS_INFORMATION pi); // receives information about new process
 
-            // GetLastError should be 0
-            int iResultOfCreateProcessAsUser = Marshal.GetLastWin32Error();
-            Logger.LogDebug("CreateProcessAsUser returned " + iResultOfCreateProcessAsUser.ToString(CultureInfo.CurrentCulture));
+            int lastErr = created ? 0 : Marshal.GetLastWin32Error();
+            Logger.LogDebug($"CreateProcessAsUser created={created}, err={lastErr}");
+
+            if (pi.hThread != IntPtr.Zero)
+            {
+                _ = NativeMethods.CloseHandle(pi.hThread);
+            }
+
+            if (pi.hProcess != IntPtr.Zero)
+            {
+                _ = NativeMethods.CloseHandle(pi.hProcess);
+            }
+
+            if (pEnv != IntPtr.Zero)
+            {
+                _ = NativeMethods.DestroyEnvironmentBlock(pEnv);
+            }
 
             // Close handles task
             _ = NativeMethods.CloseHandle(hUserToken);
             _ = NativeMethods.CloseHandle(hUserTokenDup);
 
-            return (iResultOfCreateProcessAsUser == 0) ? (int)pi.dwProcessId : 0;
+            return created ? (int)pi.dwProcessId : 0;
         }
         catch (Exception e)
         {

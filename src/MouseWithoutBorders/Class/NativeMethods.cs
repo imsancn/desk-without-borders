@@ -256,7 +256,7 @@ namespace MouseWithoutBorders.Class
         // [return: MarshalAs(UnmanagedType.Bool)]
         // internal static extern bool SetTokenInformation(IntPtr TokenHandle, TOKEN_INFORMATION_CLASS TokenInformationClass, IntPtr TokenInformation, UInt32 TokenInformationLength);
         [SuppressMessage("Microsoft.Globalization", "CA2101:SpecifyMarshalingForPInvokeStringArguments", Justification = "Dotnet port with style preservation")]
-        [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUser", SetLastError = true, CharSet = CharSet.Ansi, CallingConvention = CallingConvention.StdCall)]
+        [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", SetLastError = true, CharSet = CharSet.Unicode, CallingConvention = CallingConvention.StdCall)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool CreateProcessAsUser(
             IntPtr hToken,
@@ -645,6 +645,9 @@ namespace MouseWithoutBorders.Class
         [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
         internal static extern uint SendInput64(uint nInputs, in INPUT64 pInputs, int cbSize);
 
+        [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
+        internal static extern unsafe uint SendInputBatch64(uint nInputs, INPUT64* pInputs, int cbSize);
+
         internal static bool InjectMouseInputAvailable { get; set; }
 
         [DllImport("user32.dll", EntryPoint = "LockWorkStation", SetLastError = true)]
@@ -777,7 +780,7 @@ namespace MouseWithoutBorders.Class
             internal uint dwThreadId;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         internal struct STARTUPINFO
         {
             internal int cb;
@@ -897,6 +900,16 @@ namespace MouseWithoutBorders.Class
         [DllImport("userenv.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool CreateEnvironmentBlock(ref IntPtr lpEnvironment, IntPtr hToken, [MarshalAs(UnmanagedType.Bool)] bool bInherit);
+
+        [DllImport("userenv.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool DestroyEnvironmentBlock(IntPtr lpEnvironment);
+
+        [DllImport("shell32.dll")]
+        internal static extern int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr ppszPath);
+
+        [DllImport("ole32.dll")]
+        internal static extern void CoTaskMemFree(IntPtr pv);
 
         [DllImport("advapi32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]

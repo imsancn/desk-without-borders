@@ -997,10 +997,7 @@ namespace MouseWithoutBorders.Class
             {
                 tcp.MessageStream.Write(frames);
                 success = true;
-                for (int offset = 0; offset < frames.Length; offset += Package.PACKAGE_SIZE_EX)
-                {
-                    PreProcessData((PackageType)frames[offset]);
-                }
+                CountSentFrames(frames);
             }
             finally
             {
@@ -1015,6 +1012,16 @@ namespace MouseWithoutBorders.Class
                     PerformanceDiagnostics.RecordTcpSend(tcp.MachineName, elapsed, queuedTicks, success,
                         (PackageType)frames[0] is PackageType.Mouse or PackageType.Keyboard);
                 }
+            }
+        }
+
+        internal static void CountSentFrames(ReadOnlySpan<byte> frames)
+        {
+            while (!frames.IsEmpty)
+            {
+                var type = (PackageType)frames[0];
+                PreProcessData(type);
+                frames = frames[(DATA.IsExtended(type) ? Package.PACKAGE_SIZE_EX : Package.PACKAGE_SIZE)..];
             }
         }
 
@@ -1980,6 +1987,9 @@ namespace MouseWithoutBorders.Class
                 Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
             }
 
+            var moves = LatencyOptions.BatchReceivedMoves
+                ? new ReceivedMouseMoves(batch => Receiver.ProcessMoves(batch, currentTcp, this))
+                : null;
             while (currentTcp.Available && !ConnectionLifetime.IsCancellationRequested)
             {
                 try
@@ -2013,11 +2023,24 @@ namespace MouseWithoutBorders.Class
                             throw new InvalidDataException("Unexpected data on an identified authenticated connection.");
                         }
 
-                        Receiver.ProcessPackage(package, currentTcp, this);
+                        if (moves == null || !moves.TryQueue(package, (ID)currentTcp.MachineId, Common.MachineID, stream.BufferedBytes))
+                        {
+                            // A preceding move batch can take time to inject.
+                            // Do not deliver a following click after retirement.
+                            if (!currentTcp.Available || ConnectionLifetime.IsCancellationRequested)
+                            {
+                                break;
+                            }
+
+                            Receiver.ProcessPackage(package, currentTcp, this);
+                        }
                     }
                     while (++count < MessageFrameReader.BatchLimit &&
                         Stopwatch.GetElapsedTime(start).TotalMilliseconds < 2 &&
                         currentTcp.Frames.TryReadBufferedMessage(stream, out package));
+
+                    // Never wait for the next network read to finish a move.
+                    moves?.Flush();
                 }
                 catch (Exception e)
                 {

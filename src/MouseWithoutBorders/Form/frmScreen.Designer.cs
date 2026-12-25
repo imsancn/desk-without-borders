@@ -55,6 +55,7 @@
             this.menuWindowsPhoneInformation = new System.Windows.Forms.ToolStripMenuItem();
             this.menuReinstallKeyboardAndMouseHook = new System.Windows.Forms.ToolStripMenuItem();
             this.menuRestartAsAdmin = new System.Windows.Forms.ToolStripMenuItem();
+            this.menuServiceMode = new System.Windows.Forms.ToolStripMenuItem();
             this.menuDebugOverlay = new System.Windows.Forms.ToolStripMenuItem();
             this.menuPairByIp = new System.Windows.Forms.ToolStripMenuItem();
             this.menuMachineMatrix = new System.Windows.Forms.ToolStripMenuItem();
@@ -84,6 +85,7 @@
             this.menuWindowsPhone,
             this.menuReinstallKeyboardAndMouseHook,
             this.menuRestartAsAdmin,
+            this.menuServiceMode,
             this.menuDebugOverlay,
             this.menuPairByIp,
             this.menuMachineMatrix,
@@ -205,6 +207,14 @@
             this.menuRestartAsAdmin.ToolTipText = "Restart elevated to control games, Task Manager, and other admin windows.";
             this.menuRestartAsAdmin.Click += new System.EventHandler(this.MenuRestartAsAdmin_Click);
             // 
+            // menuServiceMode
+            // 
+            this.menuServiceMode.Name = "menuServiceMode";
+            this.menuServiceMode.Size = new System.Drawing.Size(196, 22);
+            this.menuServiceMode.Text = "Restart in Service Mode (UAC) (&V)";
+            this.menuServiceMode.ToolTipText = "Install/start DWB.Service as SYSTEM to click UAC prompts and Lock Screen.";
+            this.menuServiceMode.Click += new System.EventHandler(this.MenuServiceMode_Click);
+            // 
             // menuDebugOverlay
             // 
             this.menuDebugOverlay.Name = "menuDebugOverlay";
@@ -317,6 +327,7 @@
         private System.Windows.Forms.ToolStripMenuItem menuExit;
         private System.Windows.Forms.ToolStripSeparator toolStripMenuItem1;
         private System.Windows.Forms.ToolStripMenuItem menuRestartAsAdmin;
+        private System.Windows.Forms.ToolStripMenuItem menuServiceMode;
         private System.Windows.Forms.ToolStripMenuItem menuDebugOverlay;
         private System.Windows.Forms.ToolStripMenuItem menuPairByIp;
         private System.Windows.Forms.ToolStripMenuItem menuMachineMatrix;

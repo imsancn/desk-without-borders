@@ -166,6 +166,25 @@ namespace MouseWithoutBorders.Class
 
                         if (settings != null)
                         {
+                            if (IsProtectedMode && !Common.RunOnLogonDesktop && settings.Properties != null)
+                            {
+                                string rawKey = settings.Properties.SecurityKey?.Value;
+                                if (!string.IsNullOrEmpty(rawKey) && !PairingKeyCodec.IsEncryptedValue(rawKey))
+                                {
+                                    try
+                                    {
+                                        settings.Properties.SecurityKey.Value = _pairingKeyCodec.Encrypt(rawKey);
+                                        loadedJson = settings.ToSnapshotJson();
+                                        _settingsUtils.SaveSettings(loadedJson, MouseWithoutBordersSettings.ModuleName);
+                                        Logger.Log("Migrated plaintext pairing key to DPAPI for service mode.");
+                                    }
+                                    catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
+                                    {
+                                        Logger.Log($"Failed to migrate plaintext pairing key for service mode: {ex.Message}");
+                                    }
+                                }
+                            }
+
                             ApplyLoadedSettings(
                                 settings,
                                 () => CustomCursor.ShowFakeMouseCursor(int.MinValue, int.MinValue),
@@ -1620,6 +1639,34 @@ namespace MouseWithoutBorders.Class
         }
 
         // If starting the service fails, work in not service mode.
+        internal void PrepareExitServiceMode()
+        {
+            lock (_pairingKeyLock)
+            {
+                lock (_loadingSettingsLock)
+                {
+                    if (_properties != null)
+                    {
+                        if (IsProtectedMode && PairingKeyCodec.IsEncryptedValue(_properties.SecurityKey?.Value))
+                        {
+                            try
+                            {
+                                _properties.SecurityKey.Value = _pairingKeyCodec.Decrypt(_properties.SecurityKey.Value);
+                            }
+                            catch (Exception ex) when (ex is CryptographicException or ArgumentException or FormatException)
+                            {
+                                Logger.Log($"Failed to decrypt pairing key while exiting service mode: {ex.Message}");
+                            }
+                        }
+
+                        _properties.UseService = false;
+                    }
+                }
+            }
+
+            SaveSettings(synchronous: true);
+        }
+
         internal bool UseService
         {
             get

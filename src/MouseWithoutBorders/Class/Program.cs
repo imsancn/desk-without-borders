@@ -52,8 +52,6 @@ namespace MouseWithoutBorders.Class
 {
     internal static class Program
     {
-        private static readonly string ServiceName = "DWB.Service";
-
         private static readonly string ServiceModeArg = "UseService";
 
         public static bool ShowServiceModeErrorTooltip;
@@ -61,6 +59,30 @@ namespace MouseWithoutBorders.Class
         [STAThread]
         private static void Main()
         {
+            Common.BinaryName = Path.GetFileNameWithoutExtension(Application.ExecutablePath);
+
+            WindowsIdentity currentUser = WindowsIdentity.GetCurrent();
+            SecurityIdentifier currentUserSID = currentUser.User;
+            SecurityIdentifier localSystemSID = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+
+            bool runningAsSystem = currentUserSID.Equals(localSystemSID);
+            Common.RunWithNoAdminRight = !runningAsSystem;
+
+            string[] args = Environment.GetCommandLineArgs();
+            string firstArg = args.Length > 1 && args[1] != null ? args[1].Trim() : string.Empty;
+
+            if (runningAsSystem)
+            {
+                if (args.Length > 2 && !string.IsNullOrWhiteSpace(args[2]))
+                {
+                    SettingsHelper.UserLocalAppDataPath = args[2].Trim().Trim('"');
+                }
+                else if (ServiceModeManager.TryResolveInteractiveUserLocalAppData(out string resolvedAppData))
+                {
+                    SettingsHelper.UserLocalAppDataPath = resolvedAppData;
+                }
+            }
+
             ManagedCommon.Logger.InitializeLogger("\\DWB\\Logs");
             Logger.Log(Application.ProductName + " Started!");
 
@@ -73,26 +95,35 @@ namespace MouseWithoutBorders.Class
             }
 
             Thread.CurrentThread.Name = Application.ProductName + " main thread";
-            Common.BinaryName = Path.GetFileNameWithoutExtension(Application.ExecutablePath);
 
-            WindowsIdentity currentUser = WindowsIdentity.GetCurrent();
-            SecurityIdentifier currentUserSID = currentUser.User;
-            SecurityIdentifier localSystemSID = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-
-            bool runningAsSystem = currentUserSID.Equals(localSystemSID);
-            Common.RunWithNoAdminRight = !runningAsSystem;
             try
             {
-                string[] args = Environment.GetCommandLineArgs();
-
-                string firstArg = string.Empty;
-                if (args.Length > 1 && args[1] != null)
-                {
-                    firstArg = args[1].Trim();
-                }
-
                 bool skipAutoElevate = false;
-                if (firstArg.StartsWith("WaitPid:", StringComparison.OrdinalIgnoreCase))
+                bool skipServiceMode = false;
+
+                if (firstArg.Equals("ServiceStart", StringComparison.OrdinalIgnoreCase))
+                {
+                    string appDataArg = args.Length > 2 ? args[2] : SettingsHelper.LocalApplicationDataFolder();
+                    int waitPid = 0;
+                    if (args.Length > 3 && args[3] != null && args[3].StartsWith("WaitPid:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _ = int.TryParse(args[3].AsSpan("WaitPid:".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out waitPid);
+                    }
+
+                    ServiceModeManager.ExecuteElevatedServiceStart(appDataArg, waitPid);
+                    return;
+                }
+                else if (firstArg.Equals("ServiceUninstall", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = ServiceModeManager.UninstallService(out _);
+                    return;
+                }
+                else if (firstArg.Equals("NoService", StringComparison.OrdinalIgnoreCase))
+                {
+                    skipServiceMode = true;
+                    firstArg = string.Empty;
+                }
+                else if (firstArg.StartsWith("WaitPid:", StringComparison.OrdinalIgnoreCase))
                 {
                     if (int.TryParse(firstArg.AsSpan("WaitPid:".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out int waitPid) &&
                         waitPid > 0 && waitPid != Environment.ProcessId)
@@ -114,6 +145,7 @@ namespace MouseWithoutBorders.Class
                 else if (firstArg.Equals("NoElevate", StringComparison.OrdinalIgnoreCase))
                 {
                     skipAutoElevate = true;
+                    skipServiceMode = true;
                     firstArg = string.Empty;
                 }
 
@@ -135,32 +167,18 @@ namespace MouseWithoutBorders.Class
                     serviceMode = false;
                 }
 
-                // If we're started from the .dll module or from the service process, we should
-                // assume the service mode.
+                // If we're started with UseService outside SYSTEM, install/start the service and exit.
                 if (serviceMode && !runningAsSystem)
                 {
-                    try
+                    if (ServiceModeManager.SwitchToServiceMode(saveSetting: false, exitCurrentOnSuccess: false, promptOnError: false))
                     {
-                        var sc = new ServiceController(ServiceName);
-                        sc.Start();
                         return;
                     }
-                    catch (Exception ex)
-                    {
-                        Logger.Log("Couldn't start the service. Will try to continue as not a service.");
-                        Logger.Log(ex);
-                        ShowServiceModeErrorTooltip = true;
-                        serviceMode = false;
-                        Setting.Values.UseService = false;
-                    }
-                }
 
-                if (serviceMode || runningAsSystem)
-                {
-                    if (args.Length > 2)
-                    {
-                        SettingsHelper.UserLocalAppDataPath = args[2].Trim();
-                    }
+                    Logger.Log("Couldn't start the service. Will try to continue as not a service.");
+                    ShowServiceModeErrorTooltip = true;
+                    serviceMode = false;
+                    Setting.Values.UseService = false;
                 }
 
                 ShutdownWithPowerToys.WaitForPowerToysRunner(etwTrace);
@@ -202,6 +220,17 @@ namespace MouseWithoutBorders.Class
                         Logger.Log("*** Second instance, exiting...");
                         return;
                     }
+                }
+
+                if (!serviceMode && !runningAsSystem && !skipServiceMode && Setting.Values.UseService)
+                {
+                    Logger.Log("UseService is enabled; launching service mode...");
+                    if (ServiceModeManager.SwitchToServiceMode(saveSetting: false, exitCurrentOnSuccess: false, promptOnError: false))
+                    {
+                        return;
+                    }
+
+                    skipAutoElevate = true;
                 }
 
                 if (!serviceMode && !runningAsSystem && !skipAutoElevate && !HasElevatedInputPrivilege() && Setting.Values.RunAsAdministrator)

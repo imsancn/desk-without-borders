@@ -22,13 +22,14 @@ internal static partial class Program
             SlowPeerIsolation, ExpiredInput, UnknownWrite, QueueExhaustion, ClipboardScheduling, StickyRoutingAndRelease,
             BroadcastGesture, PinnedControl, FirstEventAfterSwitch, ExplorerDragRelease, ScreenEdges, ScreenMatrix, MatrixPublication,
             BufferedCuts, BurstDrain, TruncatedRecord, InterleavedMessageStream, LegacyClipboardReader, PasteOrdering,
+            MoveBatchOrder, MoveBatchEdges, MoveBatchSubmission, MoveBatchPartialRead, MoveBatchBacklog, MoveBatchAbsoluteCoalescing, MoveBatchRetirementAndContention, QueuedMoveRecords,
             BulkPayloads, BulkCommitAndCancellation, PacingBudget, BulkWorkerIsolation,
-            LatestUiOnly, MessageSocketOptions, LatencyPercentiles,
+            LatestUiOnly, MessageSocketOptions, LatencyPercentiles, DiagnosticIntervals,
         ];
 
         if (args.Contains("--stress"))
         {
-            Console.WriteLine($"Stress: send={LatencyOptions.TuneSendBuffer}, buffers={LatencyOptions.TuneBuffers}, pacing={LatencyOptions.PaceTransfers}, priority={LatencyOptions.PrioritizeInput}");
+            Console.WriteLine($"Stress: send={LatencyOptions.TuneSendBuffer}, buffers={LatencyOptions.TuneBuffers}, pacing={LatencyOptions.PaceTransfers}, priority={LatencyOptions.PrioritizeInput}, rxBatch={LatencyOptions.BatchReceivedMoves}, txBatch={LatencyOptions.BatchQueuedMoves}");
             tests = [.. tests, LoopbackIdentification, LoopbackCrossTraffic, LoopbackTransfers, LoopbackClipboardMulticast, LoopbackStalledReader];
         }
 
@@ -173,10 +174,32 @@ internal static partial class Program
         Check(!InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE)); // Physical motion.
         hook.Flags = 1;
         Check(!InputHook.IsOwnMouseInput(hook, WM.WM_LBUTTONDOWN));
+        hook.DwExtraInfo = 7;
+        Check(!InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE)); // Different marker does not consume credit.
+        hook.DwExtraInfo = 0;
         Check(InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
         Check(!InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE)); // One echo only.
         InputHook.ExpectWinRtMove();
         InputHook.CancelWinRtMove();
+        Check(!InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
+
+        InputHook.ExpectWinRtMove();
+        InputHook.ExpectWinRtMove();
+        Check(InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
+        Check(InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
+        Check(!InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
+
+        InputHook.ExpectWinRtMove(4);
+        for (int i = 0; i < 4; i++)
+        {
+            Check(InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
+        }
+
+        Check(!InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
+
+        InputHook.ExpectWinRtMove(3);
+        InputHook.CancelWinRtMove(2);
+        Check(InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
         Check(!InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
     }
 

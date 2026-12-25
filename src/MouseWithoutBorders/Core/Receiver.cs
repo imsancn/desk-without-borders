@@ -126,6 +126,133 @@ internal static class Receiver
         return true;
     }
 
+    private static bool CanBatchMoves => !DragDrop.IsDragging && !DragDrop.IsDropping && !DragDrop.MouseDown &&
+        Common.DesMachineID == Common.MachineID && Injected.CanBatchMoves;
+
+    internal static void ProcessMoves(ReadOnlySpan<DATA> packets, TcpSk tcp, SocketStuff connection)
+    {
+        if (packets.IsEmpty || !tcp.Available || connection.ConnectionLifetime.IsCancellationRequested)
+        {
+            return;
+        }
+
+        int minimum = ReceivedMouseMoves.Relative(packets[0].Md)
+            ? ReceivedMouseMoves.RelativeMinimum
+            : ReceivedMouseMoves.AbsoluteMinimum;
+        if (packets.Length < minimum || !CanBatchMoves || packets[0].Des != Common.MachineID)
+        {
+            foreach (DATA packet in packets)
+            {
+                if (!tcp.Available || connection.ConnectionLifetime.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                ProcessPackage(packet, tcp, connection);
+            }
+
+            return;
+        }
+
+        Span<MOUSEDATA> moves = stackalloc MOUSEDATA[ReceivedMouseMoves.Capacity];
+        int count = AcceptMoves(packets, tcp.Peer, moves);
+        if (count > 0)
+        {
+            Interlocked.Add(ref Package.PackageReceived.Mouse, (ulong)count);
+            tcp.Peer.MarkInput();
+            ApplyMoves(moves[..count], tcp, connection);
+        }
+    }
+
+    internal static int AcceptMoves(ReadOnlySpan<DATA> packets, PeerSession peer, Span<MOUSEDATA> moves)
+    {
+        int count = 0;
+        foreach (DATA packet in packets)
+        {
+            if (PreProcess(packet, peer))
+            {
+                moves[count++] = packet.Md;
+            }
+        }
+
+        return count;
+    }
+
+    private static int SubmitMoves(ReadOnlySpan<MOUSEDATA> moves, bool relative)
+    {
+        int sent;
+        if (moves.Length > 1)
+        {
+            sent = InputSimulation.SendMoveBatch(moves, relative);
+        }
+        else if (relative)
+        {
+            InputSimulation.MoveMouseRelative(ReceivedMouseMoves.Decode(moves[0].X), ReceivedMouseMoves.Decode(moves[0].Y));
+            sent = 1;
+        }
+        else
+        {
+            // SendMouse already handles the main form dot.
+            return (int)InputSimulation.SendMouse(moves[0]);
+        }
+
+        if (sent > 0 && Common.MainFormVisible && !DragDrop.IsDropping)
+        {
+            Helper.MainFormDot();
+        }
+
+        return sent;
+    }
+
+    private static void ApplyMoves(ReadOnlySpan<MOUSEDATA> moves, TcpSk tcp, SocketStuff connection)
+    {
+        var pending = new ReceivedMouseMoves.Pending(moves);
+        Point cursor = default;
+        if (pending.Batch && pending.IsRelative && !NativeMethods.GetCursorPos(ref cursor))
+        {
+            pending.Batch = false;
+        }
+
+        while (!pending.IsEmpty && tcp.Available && !connection.ConnectionLifetime.IsCancellationRequested)
+        {
+            bool measure = PerformanceDiagnostics.Enabled;
+            long start = measure ? Stopwatch.GetTimestamp() : 0;
+            if (pending.Batch && !CanBatchMoves)
+            {
+                pending.Batch = false;
+            }
+
+            int sent = pending.SubmitNext(cursor, MachineStuff.DesktopBounds, SubmitMoves, out bool fallback);
+            if (!NativeMethods.GetCursorPos(ref cursor))
+            {
+                pending.Batch = false;
+            }
+            else
+            {
+                if (pending.IsRelative)
+                {
+                    Point p = MachineStuff.MoveToMyNeighbourIfNeeded(
+                        cursor.X, cursor.Y, Common.MachineID, Setting.Values.Input, out ID next, remoteRequest: true);
+                    if (!p.IsEmpty)
+                    {
+                        Clipboard.HasSwitchedMachineSinceLastCopy = true;
+                        Common.SendNextMachine(connection, tcp, next, p);
+                    }
+                }
+
+                Common.LastX = cursor.X;
+                Common.LastY = cursor.Y;
+                CustomCursor.ShowFakeMouseCursor(cursor.X, cursor.Y);
+            }
+
+            DragDrop.DragDropStep09(WM.WM_MOUSEMOVE);
+            if (measure)
+            {
+                PerformanceDiagnostics.RecordReceivedInput(tcp.MachineName, Stopwatch.GetTimestamp() - start, sent, pending.IsRelative, fallback);
+            }
+        }
+    }
+
     internal static void ProcessPackage(DATA package, TcpSk tcp, SocketStuff connection)
     {
         if ((package.Type & ~(PackageType.MatrixSwapFlag | PackageType.MatrixTwoRowFlag)) == PackageType.Matrix)
@@ -147,7 +274,8 @@ internal static class Receiver
             return;
         }
 
-        bool measureInput = PerformanceDiagnostics.Enabled && package.Type is PackageType.Mouse or PackageType.Keyboard;
+        bool measureInput = PerformanceDiagnostics.Enabled && !package.Packet.IsMove &&
+            package.Type is PackageType.Mouse or PackageType.Keyboard;
         long start = measureInput ? Stopwatch.GetTimestamp() : 0;
         switch (package.Type)
         {
@@ -209,48 +337,23 @@ internal static class Receiver
                         return;
                     }
 
-                    Point lastXY = default;
-                    if (Math.Abs((long)package.Md.X) >= Event.MOVE_MOUSE_RELATIVE && Math.Abs((long)package.Md.Y) >= Event.MOVE_MOUSE_RELATIVE)
+                    if (package.Packet.IsMove)
                     {
-                        if (package.Md.dwFlags == WM.WM_MOUSEMOVE)
-                        {
-                            InputSimulation.MoveMouseRelative(
-                                package.Md.X < 0 ? package.Md.X + Event.MOVE_MOUSE_RELATIVE : package.Md.X - Event.MOVE_MOUSE_RELATIVE,
-                                package.Md.Y < 0 ? package.Md.Y + Event.MOVE_MOUSE_RELATIVE : package.Md.Y - Event.MOVE_MOUSE_RELATIVE);
-                            if (Common.MainFormVisible && !DragDrop.IsDropping)
-                            {
-                                Helper.MainFormDot();
-                            }
+                        ApplyMoves(new ReadOnlySpan<MOUSEDATA>(in package.Md), tcp, connection);
+                        return;
+                    }
 
-                            _ = NativeMethods.GetCursorPos(ref lastXY);
-
-                            Point p = MachineStuff.MoveToMyNeighbourIfNeeded(
-                                lastXY.X, lastXY.Y, Common.MachineID, Setting.Values.Input, out ID next, remoteRequest: true);
-                            if (!p.IsEmpty)
-                            {
-                                Clipboard.HasSwitchedMachineSinceLastCopy = true;
-                                Common.SendNextMachine(connection, tcp, next, p);
-                            }
-                        }
-                        else
-                        {
-                            _ = NativeMethods.GetCursorPos(ref lastXY);
-                            package.Md.X = lastXY.X * 65535 / Common.screenWidth;
-                            package.Md.Y = lastXY.Y * 65535 / Common.screenHeight;
-                            Injected.Inject(tcp, package.Packet, Inject);
-                        }
+                    Point lastXY = default;
+                    if (ReceivedMouseMoves.Relative(package.Md))
+                    {
+                        _ = NativeMethods.GetCursorPos(ref lastXY);
+                        package.Md.X = lastXY.X * 65535 / Common.screenWidth;
+                        package.Md.Y = lastXY.Y * 65535 / Common.screenHeight;
+                        Injected.Inject(tcp, package.Packet, Inject);
                     }
                     else
                     {
-                        if (package.Packet.IsMove)
-                        {
-                            _ = InputSimulation.SendMouse(package.Md);
-                        }
-                        else
-                        {
-                            Injected.Inject(tcp, package.Packet, Inject);
-                        }
-
+                        Injected.Inject(tcp, package.Packet, Inject);
                         _ = NativeMethods.GetCursorPos(ref lastXY);
                     }
 

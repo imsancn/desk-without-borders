@@ -179,6 +179,30 @@ namespace MouseWithoutBorders
                 }
 
                 Helper.RunDDHelper(true);
+
+                if (Program.IsRunningAsSystem() && !Common.RunOnLogonDesktop)
+                {
+                    int myPid = me.Id;
+                    int mySession = me.SessionId;
+                    foreach (Process p in Process.GetProcessesByName(Common.BinaryName))
+                    {
+                        try
+                        {
+                            if (p.Id != myPid && p.SessionId == mySession)
+                            {
+                                p.KillProcess();
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Log($"Failed to terminate sibling DWB process: {ex.Message}");
+                        }
+                        finally
+                        {
+                            p.Dispose();
+                        }
+                    }
+                }
             }
             catch (Exception e)
             {
@@ -210,6 +234,7 @@ namespace MouseWithoutBorders
             {
                 ChangeIcon(-1);
                 UpdateRestartAsAdminMenuItem();
+                UpdateServiceModeMenuItem();
                 while (MainMenu.Items[MainMenu.Items.Count - 1].Tag != null &&
                     ((string)MainMenu.Items[MainMenu.Items.Count - 1].Tag).StartsWith("MACHINE: ", StringComparison.CurrentCultureIgnoreCase))
                 {
@@ -290,6 +315,7 @@ namespace MouseWithoutBorders
 
                 BackColor = Color.White;
                 Opacity = 0.15;
+                _ = NativeMethods.ChangeWindowMessageFilterEx(Handle, (uint)NativeMethods.WM_SHOW_SETTINGS_FORM, 1, IntPtr.Zero);
                 UpdateNotifyIcon();
 
                 if (picLogonLogo.Image != null)
@@ -662,12 +688,30 @@ namespace MouseWithoutBorders
             }
         }
 
+        private static bool GetTaskbarDarkTheme()
+        {
+            string userSid = null;
+            if (Program.IsRunningAsSystem())
+            {
+                try
+                {
+                    userSid = Program.GetInteractiveSessionUserSid(Process.GetCurrentProcess().SessionId).Value;
+                }
+                catch
+                {
+                    userSid = null;
+                }
+            }
+
+            return DwbIconFactory.IsTaskbarDarkTheme(userSid);
+        }
+
         internal void ChangeIcon(int iconCode)
         {
             try
             {
                 bool isConnected = Common.AtLeastOneSocketConnected();
-                bool isTaskbarDark = DwbIconFactory.IsTaskbarDarkTheme();
+                bool isTaskbarDark = GetTaskbarDarkTheme();
 
                 Logger.LogDebug($"Changing icon to {iconCode}.");
 
@@ -810,6 +854,7 @@ namespace MouseWithoutBorders
             }
 
             UpdateRestartAsAdminMenuItem();
+            UpdateServiceModeMenuItem();
 
             NotifyIcon.BalloonTipTitle = Loc.AppName;
             NotifyIcon.BalloonTipText = Loc.AppName;
@@ -897,7 +942,7 @@ namespace MouseWithoutBorders
             try
             {
                 bool isConnected = Common.AtLeastOneSocketConnected();
-                bool isTaskbarDark = DwbIconFactory.IsTaskbarDarkTheme();
+                bool isTaskbarDark = GetTaskbarDarkTheme();
                 if (isConnected != _lastTrayConnectedState || isTaskbarDark != _lastTrayTaskbarDark)
                 {
                     ChangeIcon(_lastTrayIconCode);
@@ -1369,6 +1414,68 @@ namespace MouseWithoutBorders
             _ = Program.RestartAsAdministrator();
         }
 
+        private void UpdateServiceModeMenuItem()
+        {
+            if (menuServiceMode == null)
+            {
+                return;
+            }
+
+            if (Common.RunOnLogonDesktop || Setting.Values.AllowServiceModeIsGpoConfigured)
+            {
+                menuServiceMode.Visible = false;
+                return;
+            }
+
+            menuServiceMode.Visible = true;
+            menuServiceMode.Enabled = true;
+
+            if (!Program.IsRunningAsSystem())
+            {
+                menuServiceMode.Text = Loc.T("以服务模式重启（支持 UAC）(&V)", "Restart in Service Mode (UAC) (&V)");
+                menuServiceMode.ToolTipText = Loc.T(
+                    "安装并启动 DWB.Service 以 SYSTEM 权限运行，支持跨屏点击 UAC 弹窗与锁屏界面。",
+                    "Install/start DWB.Service as SYSTEM to click UAC prompts and Lock Screen.");
+            }
+            else
+            {
+                menuServiceMode.Text = Loc.T("退出服务模式(&V)", "Exit Service Mode (&V)");
+                menuServiceMode.ToolTipText = Loc.T(
+                    "停止系统服务并以当前用户身份重新启动桌无界。",
+                    "Stop service mode and restart as the current user.");
+            }
+        }
+
+        private void MenuServiceMode_Click(object sender, EventArgs e)
+        {
+            if (!Program.IsRunningAsSystem())
+            {
+                if (MessageBox.Show(
+                    Loc.T(
+                        "启用服务模式将安装/更新 DWB.Service，并以 SYSTEM 权限重启桌无界，以便跨屏点击 UAC 弹窗与锁屏界面。\r\n\r\n现有配对密钥与设备列表将自动保留。是否立即切换？",
+                        "Enabling service mode installs/updates DWB.Service and restarts DWB as SYSTEM so you can click UAC prompts and the Lock Screen.\r\n\r\nYour pairing key and devices will be preserved. Switch now?"),
+                    Loc.AppName,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    _ = ServiceModeManager.SwitchToServiceMode(saveSetting: true, exitCurrentOnSuccess: true);
+                }
+            }
+            else
+            {
+                if (MessageBox.Show(
+                    Loc.T(
+                        "退出服务模式将停止并卸载 DWB.Service，并以当前用户身份重新启动桌无界。\r\n\r\n现有配对密钥与设备列表将自动保留。是否立即退出服务模式？",
+                        "Exiting service mode stops and uninstalls DWB.Service and restarts DWB as the current user.\r\n\r\nYour pairing key and devices will be preserved. Exit service mode now?"),
+                    Loc.AppName,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    ServiceModeManager.SwitchToUserMode(uninstallService: true);
+                }
+            }
+        }
+
         internal void HideMenuWhenRunOnLogonDesktop()
         {
             menuHelp.Visible = false;
@@ -1378,6 +1485,7 @@ namespace MouseWithoutBorders
             toolStripSeparator2.Visible = false;
             menuAbout.Visible = false;
             menuRestartAsAdmin.Visible = false;
+            menuServiceMode.Visible = false;
             menuMachineMatrix.Visible = false;
             menuReinstallKeyboardAndMouseHook.Visible = false;
             toolStripMenuItem1.Visible = false;

@@ -7,7 +7,7 @@ A standalone fork of [`microsoft/PowerToys`](https://github.com/microsoft/PowerT
 - Chinese name: **桌无界** (English short name, executable, directory, and service identifiers use **`DWB`**)
 - Author / Maintainer: [`imsancn`](https://github.com/imsancn)
 - Repository: [`imsancn/desk-without-borders`](https://github.com/imsancn/desk-without-borders)
-- Current version: `v1.5.0`
+- Current version: `v1.6.0`
 - License: GPL-3.0 (see [`LICENSE`](LICENSE); upstream Microsoft MIT notices in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md))
 - Target platform: Windows 10 / 11 (64-bit `win-x64`)
 - Toolchain: `.NET 11 SDK` (`11.0.101`)
@@ -49,8 +49,8 @@ See [`CHANGELOG.en.md`](CHANGELOG.en.md) for the full version history (Chinese v
 
 | Folder / Archive | Prerequisite | Notes |
 | :--- | :--- | :--- |
-| `DWB-v1.5.0-x64-lite` (`DWB-v1.5.0-x64-lite.zip`) | Requires **.NET 11 Desktop Runtime (x64)** | Compact download when the runtime is already installed |
-| `DWB-v1.5.0-x64-full` (`DWB-v1.5.0-x64-full.zip`) | **No dependencies** | Self-contained; extract and run on any Windows 10/11 x64 PC |
+| `DWB-v1.6.0-x64-lite` (`DWB-v1.6.0-x64-lite.zip`) | Requires **.NET 11 Desktop Runtime (x64)** | Compact download when the runtime is already installed |
+| `DWB-v1.6.0-x64-full` (`DWB-v1.6.0-x64-full.zip`) | **No dependencies** | Self-contained; extract and run on any Windows 10/11 x64 PC |
 
 Both flavors include the same 3 executables (must stay in the same directory):
 - `DWB.exe`: Main app (tray icon, settings window, pairing wizard, input control, and networking)
@@ -160,6 +160,19 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1
 Optional flags:
 - `-Version <version>`: Override the package version tag (defaults to `<Version>` in `Directory.Build.props`).
 - `-SkipZip`: Publish unpacked folders only without creating `.zip` archives.
+- `-SyncDir <path>` (or env `DWB_SYNC_DIR`): Automatically copy the generated `.zip` archives to a local sync or mapped drive folder after packaging.
+- `-CloudUrl <url>` (or env `DWB_CLOUD_URL`): Cloud drive folder URL to open after packaging (defaults to `https://pan.xunlei.com/?filter=done&path=%2Fgithub%2FDWB`).
+- `-NoOpenCloud`: Skip automatically opening the browser and Explorer after packaging.
+
+To persist local settings without committing them, create `scripts/upload.local.json` (gitignored):
+
+```json
+{
+  "syncDir": "E:\\Sync\\DWB",
+  "cloudUrl": "https://pan.xunlei.com/?filter=done&path=%2Fgithub%2FDWB",
+  "openCloud": true
+}
+```
 
 Outputs are written to `dist\`.
 

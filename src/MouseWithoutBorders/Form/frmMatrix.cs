@@ -154,6 +154,7 @@ namespace MouseWithoutBorders
         private FluentToggleSwitch _toggleTransferFile;
         private FluentToggleSwitch _toggleClipNetStatus;
         private FluentToggleSwitch _toggleRunAsAdmin;
+        private FluentToggleSwitch _toggleUseService;
         private FluentToggleSwitch _toggleDebugMode;
         private FluentSegmentedControl _segThemeMode;
         private FluentSegmentedControl _segLanguage;
@@ -225,6 +226,7 @@ namespace MouseWithoutBorders
         private FluentPerfChart _debugChart;
         private FluentCard _cardDebugPeers;
         private Panel _debugPeersBody;
+        private IReadOnlyList<PeerMetricSnapshot> _debugPeers;
         private Label _lblDebugSysStrip;
 
         internal FrmMatrix()
@@ -1691,6 +1693,8 @@ namespace MouseWithoutBorders
             // Group 3: System & Appearance
             _cardSystemGroup = new FluentCard { CornerRadius = 10f };
             _toggleRunAsAdmin = CreateToggle("启动时自动以管理员身份运行", "Run as administrator on startup", CheckBoxRunAsAdmin_CheckedChanged);
+            _toggleUseService = CreateToggle("服务模式（支持 UAC 弹窗与锁屏控制）", "Service mode (UAC & Lock Screen)", CheckBoxUseService_CheckedChanged);
+            _toggleUseService.Enabled = !Setting.Values.AllowServiceModeIsGpoConfigured;
             _toggleDebugMode = CreateToggle("调试模式（性能监控）", "Debug mode (performance monitor)", (_, _) =>
             {
                 if (loadingUi)
@@ -1759,6 +1763,7 @@ namespace MouseWithoutBorders
             PopulateSettingsCard(_cardSystemGroup, ("系统与外观", "System & Appearance"), new ((string, string), (string, string), Control, Action<Label>)[]
             {
                 (("启动时自动以管理员身份运行", "Run as administrator on startup"), ("确保游戏、任务管理器等高权限窗口可跨屏正常操作", "Allows controlling elevated windows such as games and Task Manager"), _toggleRunAsAdmin, null),
+                (("服务模式（支持 UAC 弹窗与锁屏控制）", "Service mode (UAC & Lock Screen)"), ("以 SYSTEM 系统服务运行，可跨屏点击 UAC 弹窗与锁屏界面（自动保留配对密钥）", "Run as SYSTEM via Windows service to click UAC prompts and Lock Screen (keeps pairing key)"), _toggleUseService, null),
                 (("调试模式（性能监控）", "Debug mode (performance monitor)"), ("启用网络延迟 RTT、接收堆积与吞吐率实时诊断（关闭时零开销）", "Monitor live RTT, RX backlog, and throughput (zero overhead when off)"), _toggleDebugMode, null),
                 (("界面主题", "Theme"), ("立即切换桌无界窗口、向导与菜单的浅色/深色外观", "Switch light/dark appearance across windows, wizard, and menus"), _segThemeMode, null),
                 (("界面语言", "Language"), ("立即切换简体中文与英文界面", "Switch immediately between Chinese and English"), _segLanguage, null),
@@ -2306,7 +2311,7 @@ namespace MouseWithoutBorders
             };
 
             string settingsPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                Microsoft.PowerToys.Settings.UI.Library.Utilities.Helper.LocalApplicationDataFolder(),
                 "DWB",
                 "settings.json");
 
@@ -2908,6 +2913,15 @@ namespace MouseWithoutBorders
 
         #region Page 6: 性能调试
 
+        private sealed class DebugPeersPanel : Panel
+        {
+            internal DebugPeersPanel()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+        }
+
         private Panel BuildDebugPage()
         {
             var page = new Panel
@@ -2944,7 +2958,7 @@ namespace MouseWithoutBorders
             {
                 Font = ThemePalette.CreateUiFont(8.75f),
                 AutoSize = true,
-                Location = new Point(S(1), S(32)),
+                Location = new Point(S(1), S(34)),
                 BackColor = Color.Transparent,
             };
             BindText(lblSub, "实时监控网络延迟、接收堆积、发送耗时与吞吐率（每秒采样）", "Monitor live RTT, RX backlog, send latency, and throughput (1 Hz)");
@@ -2966,7 +2980,7 @@ namespace MouseWithoutBorders
             _buttonDebugCopy = new FluentButton
             {
                 Variant = FluentButtonVariant.Secondary,
-                Size = new Size(S(102), S(32)),
+                Size = new Size(S(116), S(32)),
             };
             BindText(_buttonDebugCopy, "复制快照", "Copy Snapshot");
             _buttonDebugCopy.Click += (_, _) =>
@@ -3004,9 +3018,9 @@ namespace MouseWithoutBorders
             _debugHeaderPanel.Resize += (_, _) =>
             {
                 int right = _debugHeaderPanel.ClientSize.Width;
-                _buttonDebugOverlay.Location = new Point(right - _buttonDebugOverlay.Width, S(8));
-                _buttonDebugCopy.Location = new Point(_buttonDebugOverlay.Left - _buttonDebugCopy.Width - S(8), S(8));
-                _buttonDebugReset.Location = new Point(_buttonDebugCopy.Left - _buttonDebugReset.Width - S(8), S(8));
+                _buttonDebugOverlay.Location = new Point(right - _buttonDebugOverlay.Width, S(0));
+                _buttonDebugCopy.Location = new Point(_buttonDebugOverlay.Left - _buttonDebugCopy.Width - S(8), S(0));
+                _buttonDebugReset.Location = new Point(_buttonDebugCopy.Left - _buttonDebugReset.Width - S(8), S(0));
             };
 
             // 4 KPI Cards
@@ -3014,7 +3028,7 @@ namespace MouseWithoutBorders
             {
                 ("网络延迟 (RTT)", "Latency (RTT)"),
                 ("接收堆积 (RX)", "RX Backlog"),
-                ("发送 / 钩子耗时", "TX / Hook Latency"),
+                ("本次发送峰值", "TX Peak (sample)"),
                 ("收发速率 (TX/RX)", "Throughput (TX/RX)"),
             };
             _debugKpiCards = new FluentCard[4];
@@ -3106,12 +3120,14 @@ namespace MouseWithoutBorders
             BindText(lblPeersTitle, "连接设备性能明细", "Connected Peer Metrics");
             RegisterThemeBinding(p => lblPeersTitle.ForeColor = p.Text);
 
-            _debugPeersBody = new Panel
+            _debugPeers = Array.Empty<PeerMetricSnapshot>();
+            _debugPeersBody = new DebugPeersPanel
             {
                 Location = new Point(S(16), S(38)),
                 Size = new Size(S(580), S(96)),
-                BackColor = Color.Transparent,
+                BackColor = ThemeManager.Current.CardBg,
             };
+            RegisterThemeBinding(p => _debugPeersBody.BackColor = p.CardBg);
             _debugPeersBody.Paint += PaintDebugPeersTable;
 
             _cardDebugPeers.Controls.Add(lblPeersTitle);
@@ -3173,7 +3189,7 @@ namespace MouseWithoutBorders
             _cardDebugChart.Size = new Size(w, S(162));
 
             y += _cardDebugChart.Height + gap;
-            int peerCount = Math.Max(1, PerformanceDiagnostics.GetSnapshot().Peers.Count);
+            int peerCount = Math.Max(1, _debugPeers.Count);
             int tableBodyH = S(26) + (peerCount * S(26)) + S(6);
             int cardPeersH = Math.Max(S(102), S(38) + tableBodyH + S(10));
             _cardDebugPeers.Location = new Point(0, y);
@@ -3257,10 +3273,10 @@ namespace MouseWithoutBorders
             _debugKpiValues[1].ForeColor = snap.RxBacklogFrames >= 100 ? p.Error : (snap.RxBacklogFrames >= 20 ? p.Warn : p.Text);
             _debugKpiSubs[1].Text = Loc.F("{0} B · 峰 {1} 帧", "{0} B · peak {1} fr", snap.RxBacklogBytes, snap.MaxRxBacklogFrames);
 
-            // KPI 2: Send / Hook
-            _debugKpiValues[2].Text = string.Create(CultureInfo.InvariantCulture, $"{snap.SendMaxMs:F2} ms");
-            _debugKpiValues[2].ForeColor = snap.SendMaxMs >= 20 ? p.Error : (snap.SendMaxMs >= 5 ? p.Warn : p.Accent);
-            _debugKpiSubs[2].Text = Loc.F("均 {0:F2}ms · 慢 {1}", "avg {0:F2}ms · slow {1}", snap.SendAvgMs, snap.SlowSend5ms);
+            // KPI 2: Keep the all-time peak separate from this interval.
+            _debugKpiValues[2].Text = string.Create(CultureInfo.InvariantCulture, $"{snap.IntervalSendMaxMs:F2} ms");
+            _debugKpiValues[2].ForeColor = snap.IntervalSendMaxMs >= 20 ? p.Error : (snap.IntervalSendMaxMs >= 5 ? p.Warn : p.Accent);
+            _debugKpiSubs[2].Text = Loc.F("历史峰值 {0:F2} ms", "Max {0:F2} ms", snap.SendMaxMs);
 
             // KPI 3: Throughput
             _debugKpiValues[3].Text = string.Create(CultureInfo.InvariantCulture, $"{snap.TxTotalPerSec}/{snap.RxTotalPerSec}/s");
@@ -3268,6 +3284,7 @@ namespace MouseWithoutBorders
             _debugKpiSubs[3].Text = Loc.F("鼠 {0}/{1} · 去重 {2}/s", "mouse {0}/{1} · dup {2}/s", snap.TxMousePerSec, snap.RxMousePerSec, snap.DupSkippedPerSec);
 
             _debugChart.SetHistory(snap.History);
+            _debugPeers = snap.Peers;
 
             _lblDebugSysStrip.Text = Loc.F(
                 "输入: {0}  ·  钩子峰 {1:F2}ms  ·  排队峰值 {2:F2}ms  ·  内存 {3:F1} MB  ·  GC {4}/{5}/{6}  ·  错误 {7}",
@@ -3289,11 +3306,8 @@ namespace MouseWithoutBorders
         {
             Graphics g = e.Graphics;
             ThemePalette p = ThemeManager.Current;
-            float s = DeviceDpi / 96f;
             int w = _debugPeersBody.Width;
-
-            PerformanceSnapshot snap = PerformanceDiagnostics.GetSnapshot();
-            IReadOnlyList<PeerMetricSnapshot> peers = snap.Peers;
+            IReadOnlyList<PeerMetricSnapshot> peers = _debugPeers;
 
             float[] ratios = { 0.21f, 0.19f, 0.13f, 0.18f, 0.15f, 0.14f };
             string[] headers =
@@ -3329,10 +3343,11 @@ namespace MouseWithoutBorders
 
             if (peers.Count == 0)
             {
+                using var emptyFont = ThemePalette.CreateUiFont(8.5f);
                 TextRenderer.DrawText(
                     g,
                     Loc.T("当前暂无已连接的远端设备", "No remote peers connected"),
-                    ThemePalette.CreateUiFont(8.5f),
+                    emptyFont,
                     new Rectangle(0, headerH + S(4), w, S(28)),
                     p.MutedText,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
@@ -3805,6 +3820,8 @@ namespace MouseWithoutBorders
                 _toggleMoveRelatively.Checked = Setting.Values.MoveMouseRelatively;
                 _toggleClipNetStatus.Checked = Setting.Values.ShowClipNetStatus;
                 _toggleRunAsAdmin.Checked = Setting.Values.RunAsAdministrator;
+                _toggleUseService.Checked = Setting.Values.UseService || Program.IsRunningAsSystem();
+                _toggleUseService.Enabled = !Setting.Values.AllowServiceModeIsGpoConfigured;
                 _toggleDebugMode.Checked = Setting.Values.DebugMode;
                 UpdateDebugModeUi(Setting.Values.DebugMode);
 
@@ -4149,6 +4166,73 @@ namespace MouseWithoutBorders
                     MessageBoxIcon.Question) == DialogResult.Yes)
                 {
                     _ = Program.RestartAsAdministrator();
+                }
+            }
+        }
+
+        private void CheckBoxUseService_CheckedChanged(object sender, EventArgs e)
+        {
+            if (loadingUi)
+            {
+                return;
+            }
+
+            if (_toggleUseService.Checked)
+            {
+                if (!Program.IsRunningAsSystem())
+                {
+                    if (MessageBox.Show(
+                        Loc.T(
+                            "启用服务模式将安装/更新 DWB.Service，并以 SYSTEM 权限重启桌无界，以便跨屏点击 UAC 弹窗与锁屏界面。\r\n\r\n现有配对密钥与设备列表将自动保留。是否立即切换？",
+                            "Enabling service mode installs/updates DWB.Service and restarts DWB as SYSTEM so you can click UAC prompts and the Lock Screen.\r\n\r\nYour pairing key and devices will be preserved. Switch now?"),
+                        Loc.AppName,
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question) == DialogResult.Yes)
+                    {
+                        if (!ServiceModeManager.SwitchToServiceMode(saveSetting: true, exitCurrentOnSuccess: true))
+                        {
+                            loadingUi = true;
+                            _toggleUseService.Checked = false;
+                            loadingUi = false;
+                        }
+                    }
+                    else
+                    {
+                        loadingUi = true;
+                        _toggleUseService.Checked = false;
+                        loadingUi = false;
+                    }
+                }
+            }
+            else
+            {
+                if (Program.IsRunningAsSystem())
+                {
+                    if (MessageBox.Show(
+                        Loc.T(
+                            "退出服务模式将停止并卸载 DWB.Service，并以当前用户身份重新启动桌无界。\r\n\r\n现有配对密钥与设备列表将自动保留。是否立即退出服务模式？",
+                            "Exiting service mode stops and uninstalls DWB.Service and restarts DWB as the current user.\r\n\r\nYour pairing key and devices will be preserved. Exit service mode now?"),
+                        Loc.AppName,
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question) == DialogResult.Yes)
+                    {
+                        ServiceModeManager.SwitchToUserMode(uninstallService: true);
+                    }
+                    else
+                    {
+                        loadingUi = true;
+                        _toggleUseService.Checked = true;
+                        loadingUi = false;
+                    }
+                }
+                else
+                {
+                    Setting.Values.UseService = false;
+                    Setting.Values.SaveSettings(synchronous: true);
+                    if (Program.IsRunningAsAdministrator() && ServiceModeManager.IsServiceInstalled())
+                    {
+                        _ = ServiceModeManager.UninstallService(out _);
+                    }
                 }
             }
         }

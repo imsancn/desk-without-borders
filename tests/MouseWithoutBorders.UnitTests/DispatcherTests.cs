@@ -146,6 +146,83 @@ internal static partial class Program
         Check(packets[10].Md.X == -100010 && packets[13].Md.X == -132767 && packets[^1].Md.X == 11);
     }
 
+    private static void QueuedMoveRecords()
+    {
+        foreach (bool batch in new[] { false, true })
+        {
+            using var channels = new Channels();
+            using var started = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            List<int> records = [];
+            List<MessagePacket> expected = [];
+            Exception failure = null;
+            ulong before = Package.PackageSent.Mouse;
+            var writer = new OutboundInputDispatcher((bytes, _) =>
+            {
+                started.Set();
+                Check(resume.Wait(3000));
+                records.Add(bytes.Length / Package.PACKAGE_SIZE);
+                channels.Sender.Write(bytes);
+                SocketStuff.CountSentFrames(bytes);
+            }, e => failure = e, batchMoves: batch);
+            try
+            {
+                void Queue(MessagePacket packet, int generation, MoveKind kind = MoveKind.Absolute)
+                {
+                    packet.Id = expected.Count + 1;
+                    Check(writer.Enqueue(packet, generation, kind));
+                    if (kind == MoveKind.Relative)
+                    {
+                        packet.Md = Delta(packet.Md.X, packet.Md.Y).Md;
+                    }
+
+                    expected.Add(packet);
+                }
+
+                Queue(Motion(10, 20), 1);
+                Check(started.Wait(2000), "First move waited for a batch");
+                for (int i = 0; i < 24; i++)
+                {
+                    Queue(Motion(1 - i, i), i < 20 ? 1 : 2, MoveKind.Relative);
+                }
+
+                Queue(Motion(5), 2, MoveKind.Anchor);
+                for (int i = 0; i < 4; i++)
+                {
+                    Queue(Motion(10 + i), 2);
+                }
+
+                Queue(Button(WM.WM_LBUTTONDOWN), 2);
+                Queue(Button(WM.WM_LBUTTONUP), 2);
+                Queue(Button(WM.WM_MOUSEWHEEL, 120), 2);
+                Queue(Key(), 2);
+                Queue(Key(up: true), 2);
+                var fence = writer.FenceAsync();
+                resume.Set();
+                Check(fence.WaitAsync(TimeSpan.FromSeconds(5)).Result && failure == null, failure?.ToString());
+                Check(Package.PackageSent.Mouse - before == (ulong)expected.Count - 2);
+                Check(batch ? records.SequenceEqual([1, 16, 4, 4, 1, 4, 1, 1, 1, 1, 1]) : records.Count == expected.Count);
+
+                // Like an older receiver, consume exactly one message per
+                // read, regardless of how many share a transport record.
+                byte[] frame = new byte[Package.PACKAGE_SIZE];
+                foreach (var packet in expected)
+                {
+                    channels.Receiver.ReadExactly(frame);
+                    SocketStuff.ProcessReceivedDataEx(frame);
+                    var actual = new DATA(frame);
+                    Check(actual.Id == packet.Id && actual.Type == packet.Type && actual.Md.Equals(packet.Md));
+                }
+            }
+            finally
+            {
+                resume.Set();
+                writer.Stop();
+                Check(writer.Join(2000));
+            }
+        }
+    }
+
     private static void SlowPeerIsolation()
     {
         using var slow = new Capture(pause: true);

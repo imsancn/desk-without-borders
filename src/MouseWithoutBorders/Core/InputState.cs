@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 using MouseWithoutBorders.Class;
 
@@ -11,6 +12,28 @@ internal sealed class InputState
 {
     private readonly Dictionary<int, (TcpSk Owner, MessagePacket Release)> held = new();
     private (TcpSk Owner, int Id, long Generation)? explorerDrag;
+
+    // A button or key may have arrived on the other socket. Never wait on
+    // a busy injector just to decide whether to optimize a burst of moves.
+    internal bool CanBatchMoves
+    {
+        get
+        {
+            if (!Monitor.TryEnter(held))
+            {
+                return false;
+            }
+
+            try
+            {
+                return held.Count == 0;
+            }
+            finally
+            {
+                Monitor.Exit(held);
+            }
+        }
+    }
 
     // Explorer needs the original down to remain in effect while the UI asks
     // the helper for the dragged file. Never defer another peer's button.

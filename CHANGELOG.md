@@ -4,6 +4,15 @@
 
 ---
 
+## v1.6.0
+
+1. **服务模式管理增强**：新增 `ServiceModeManager` 统一管理 `DWB.Service` 安装、启停与交互会话配置路径解析，优化服务进程拉起逻辑以及系统服务/高权限场景下的主题与托盘图标适配。
+2. **接收端批量鼠标移动注入**：新增 `ReceivedMouseMoves`，在远离屏幕边缘的安全区域批量提交连续同向相对位移，降低高频鼠标输入开销与抖动。
+3. **TCP 传输层诊断**：新增 `TcpConnectionStats`（基于 Windows `SIO_TCP_INFO`），无侵入采集 RTT、在途字节、重传字节与超时次数并集成至性能趋势图与调试浮窗。
+4. **打包后自动同步与测试扩展**：`scripts/build-all.ps1` 支持 `-SyncDir`、`-CloudUrl`、`-NoOpenCloud` 与 `scripts/upload.local.json`；新增 `ReceivedMoveTests` 并扩展分发器与回环单元测试。
+
+---
+
 ## v1.5.0
 
 1. **跨屏输入**：按连接隔离发送队列，切屏时按顺序发送切换通知和首次定位。断线时只释放该连接已成功注入的按键和鼠标按钮。

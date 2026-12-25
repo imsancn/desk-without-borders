@@ -8,7 +8,7 @@
 
 - 作者 / 维护者：[`imsancn`](https://github.com/imsancn)
 - 项目仓库：[`imsancn/desk-without-borders`](https://github.com/imsancn/desk-without-borders)
-- 当前版本：`v1.5.0`
+- 当前版本：`v1.6.0`
 - 开源协议：GPL-3.0（见 `LICENSE`；上游微软组件 MIT 声明见 `THIRD_PARTY_NOTICES.md`）
 - 目标平台：Windows 10 / 11（64 位 `win-x64`）
 - 工具链：`.NET 11 SDK`（`11.0.101`）
@@ -50,8 +50,8 @@
 
 | 版本目录 / 压缩包 | 目标机前置要求 | 特点 |
 | :--- | :--- | :--- |
-| `DWB-v1.5.0-x64-lite`（`.zip`：`DWB-v1.5.0-x64-lite.zip`，精简版） | 需安装 **.NET 11 Desktop Runtime (x64)** | 体积小巧，适合多台电脑已装运行库时使用 |
-| `DWB-v1.5.0-x64-full`（`.zip`：`DWB-v1.5.0-x64-full.zip`，完整版） | **零依赖** | 自带运行库，解压即用，适合拷贝到新电脑绿色运行 |
+| `DWB-v1.6.0-x64-lite`（`.zip`：`DWB-v1.6.0-x64-lite.zip`，精简版） | 需安装 **.NET 11 Desktop Runtime (x64)** | 体积小巧，适合多台电脑已装运行库时使用 |
+| `DWB-v1.6.0-x64-full`（`.zip`：`DWB-v1.6.0-x64-full.zip`，完整版） | **零依赖** | 自带运行库，解压即用，适合拷贝到新电脑绿色运行 |
 
 两个版本都包含以下 3 个可执行文件（共享同一目录，功能与性能完全一致）：
 - `DWB.exe`：主程序（系统托盘、设置窗口、配置向导、键鼠控制与网络通信）
@@ -163,6 +163,19 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1
 可选参数：
 - `-Version <version>`：手动覆盖发布包版本号（默认读取 `Directory.Build.props` 中的 `<Version>`）。
 - `-SkipZip`：仅输出解压目录，跳过生成 `.zip` 压缩包。
+- `-SyncDir <path>`（或环境变量 `DWB_SYNC_DIR`）：打包完成后自动将两个 `.zip` 复制到指定本地同步 / 映射盘目录。
+- `-CloudUrl <url>`（或环境变量 `DWB_CLOUD_URL`）：打包完成后打开的云盘目标目录 URL（默认 `https://pan.xunlei.com/?filter=done&path=%2Fgithub%2FDWB`）。
+- `-NoOpenCloud`：跳过打包完成后自动打开浏览器和资源管理器定位 `.zip`。
+
+如需固定本机同步与云盘配置，可在 `scripts\upload.local.json`（已被 `.gitignore` 忽略，不会提交到仓库）中写入：
+
+```json
+{
+  "syncDir": "E:\\Sync\\DWB",
+  "cloudUrl": "https://pan.xunlei.com/?filter=done&path=%2Fgithub%2FDWB",
+  "openCloud": true
+}
+```
 
 产物将输出到 `dist\` 目录（含解压版文件夹与带版本号的 `.zip` 压缩包）。
 

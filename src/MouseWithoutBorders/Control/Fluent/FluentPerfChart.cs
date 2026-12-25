@@ -7,7 +7,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Globalization;
 using System.Windows.Forms;
 
 using MouseWithoutBorders.Core;
@@ -130,14 +129,14 @@ internal sealed class FluentPerfChart : Control, IThemeAware
             }
 
             int count = _history.Count;
+            // Never connect an ICMP sample to a local write duration.
+            bool showRtt = count > 0 && _history[^1].RttMs.HasValue;
+            double? Metric(int index) => showRtt ? _history[index].RttMs : _history[index].SendMaxMs;
             double maxLatency = 5.0;
             int maxBacklog = 4;
             for (int i = 0; i < count; i++)
             {
-                if (_history[i].LatencyMs > maxLatency)
-                {
-                    maxLatency = _history[i].LatencyMs;
-                }
+                maxLatency = Math.Max(maxLatency, Metric(i) ?? 0);
 
                 if (_history[i].RxBacklogFrames > maxBacklog)
                 {
@@ -154,25 +153,31 @@ internal sealed class FluentPerfChart : Control, IThemeAware
                 using var accentBrush = new SolidBrush(p.Accent);
                 using var warnBrush = new SolidBrush(p.Warn);
 
-                double lastLat = count > 0 ? _history[count - 1].LatencyMs : 0;
+                double lastLat = count > 0 ? Metric(count - 1) ?? 0 : 0;
                 int lastRx = count > 0 ? _history[count - 1].RxBacklogFrames : 0;
 
                 float dot = 7f * s;
                 float ly = outer.Y + (8f * s);
                 float lx = outer.X + padX;
                 g.FillEllipse(accentBrush, lx, ly + (2f * s), dot, dot);
-                string latLabel = Loc.F("延迟 {0:F1} ms", "Latency {0:F1} ms", lastLat);
+                string latLabel = showRtt
+                    ? $"RTT {lastLat:F1} ms"
+                    : Loc.F("发送峰值 {0:F2} ms", "TX peak {0:F2} ms", lastLat);
                 var latSize = TextRenderer.MeasureText(latLabel, legendFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, latLabel, legendFont, new Point((int)(lx + dot + (4f * s)), (int)(ly - (1f * s))), p.Text, TextFormatFlags.NoPrefix);
 
                 float bx = lx + dot + (4f * s) + latSize.Width + (14f * s);
                 g.FillEllipse(warnBrush, bx, ly + (2f * s), dot, dot);
-                string rxLabel = Loc.F("堆积 {0} 帧", "Backlog {0} fr", lastRx);
+                string rxLabel = Loc.F("堆积峰值 ≈{0} 帧", "RX peak ~{0} fr", lastRx);
                 TextRenderer.DrawText(g, rxLabel, legendFont, new Point((int)(bx + dot + (4f * s)), (int)(ly - (1f * s))), p.Text, TextFormatFlags.NoPrefix);
 
                 string scaleText = Loc.F("量程 {0:F1} ms / {1} 帧（最近 60s）", "Range {0:F1} ms / {1} fr (last 60s)", maxLatency, maxBacklog);
-                var scaleRect = new Rectangle((int)plot.Left, (int)(ly - (1f * s)), (int)plot.Width, (int)(18f * s));
-                TextRenderer.DrawText(g, scaleText, legendFont, scaleRect, p.MutedText, TextFormatFlags.Right | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                float afterLabels = bx + dot + (12f * s) + TextRenderer.MeasureText(rxLabel, legendFont).Width;
+                if (plot.Right - afterLabels >= TextRenderer.MeasureText(scaleText, legendFont).Width)
+                {
+                    var scaleRect = new Rectangle((int)plot.Left, (int)(ly - (1f * s)), (int)plot.Width, (int)(18f * s));
+                    TextRenderer.DrawText(g, scaleText, legendFont, scaleRect, p.MutedText, TextFormatFlags.Right | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                }
             }
 
             if (count < 2)
@@ -193,29 +198,15 @@ internal sealed class FluentPerfChart : Control, IThemeAware
             for (int i = 0; i < count; i++)
             {
                 float x = plot.Left + (plot.Width * i / (count - 1f));
-                float latNorm = (float)Math.Clamp(_history[i].LatencyMs / maxLatency, 0.0, 1.0);
+                float latNorm = (float)Math.Clamp((Metric(i) ?? 0) / maxLatency, 0.0, 1.0);
                 float rxNorm = (float)Math.Clamp(_history[i].RxBacklogFrames / (double)maxBacklog, 0.0, 1.0);
                 latPoints[i] = new PointF(x, plot.Bottom - (latNorm * plot.Height));
                 rxPoints[i] = new PointF(x, plot.Bottom - (rxNorm * plot.Height));
             }
 
-            // Area fill for latency series.
-            using (var areaPath = new GraphicsPath())
-            {
-                areaPath.AddLine(plot.Left, plot.Bottom, latPoints[0].X, latPoints[0].Y);
-                areaPath.AddLines(latPoints);
-                areaPath.AddLine(latPoints[count - 1].X, latPoints[count - 1].Y, plot.Right, plot.Bottom);
-                areaPath.CloseFigure();
-
-                using var areaBrush = new LinearGradientBrush(
-                    plot,
-                    Color.FromArgb(p.IsDark ? 68 : 48, p.Accent),
-                    Color.FromArgb(4, p.Accent),
-                    LinearGradientMode.Vertical);
-                g.FillPath(areaBrush, areaPath);
-            }
-
-            // Latency line.
+            // Leave gaps where the selected metric was unavailable.
+            using (var areaBrush = new LinearGradientBrush(plot, Color.FromArgb(p.IsDark ? 68 : 48, p.Accent),
+                Color.FromArgb(4, p.Accent), LinearGradientMode.Vertical))
             using (var latPen = new Pen(p.Accent, Math.Max(1.4f, (_compactMode ? 1.5f : 1.85f) * s))
             {
                 LineJoin = LineJoin.Round,
@@ -223,7 +214,32 @@ internal sealed class FluentPerfChart : Control, IThemeAware
                 EndCap = LineCap.Round,
             })
             {
-                g.DrawLines(latPen, latPoints);
+                int first = 0;
+                for (int end = 0; end <= count; end++)
+                {
+                    if (end < count && Metric(end).HasValue)
+                    {
+                        continue;
+                    }
+
+                    if (end - first >= 2)
+                    {
+                        var segment = latPoints.AsSpan(first, end - first);
+                        using var areaPath = new GraphicsPath();
+                        areaPath.AddLine(segment[0].X, plot.Bottom, segment[0].X, segment[0].Y);
+                        areaPath.AddLines(segment);
+                        areaPath.AddLine(segment[^1].X, segment[^1].Y, segment[^1].X, plot.Bottom);
+                        areaPath.CloseFigure();
+                        g.FillPath(areaBrush, areaPath);
+                        g.DrawLines(latPen, segment);
+                    }
+                    else if (end - first == 1)
+                    {
+                        g.DrawEllipse(latPen, latPoints[first].X - s, latPoints[first].Y - s, 2 * s, 2 * s);
+                    }
+
+                    first = end + 1;
+                }
             }
 
             // RX backlog line.

@@ -1,6 +1,9 @@
 ﻿param(
     [string]$Version,
-    [switch]$SkipZip
+    [switch]$SkipZip,
+    [string]$SyncDir,
+    [string]$CloudUrl,
+    [switch]$NoOpenCloud
 )
 
 $ErrorActionPreference = "Stop"
@@ -112,4 +115,71 @@ foreach ($flavor in $flavors) {
     $zipPath = Join-Path $distRoot "$($flavor.Name).zip"
     $zipMB = if (Test-Path $zipPath) { [math]::Round((Get-Item $zipPath).Length / 1MB, 2) } else { 0 }
     Write-Host ("{0}: {1} files, {2} MB uncompressed, {3} MB zip" -f $flavor.Name, $files.Count, $folderMB, $zipMB)
+}
+
+if (-not $SkipZip) {
+    $localCfgPath = Join-Path $PSScriptRoot "upload.local.json"
+    $localCfg = $null
+    if (Test-Path -LiteralPath $localCfgPath) {
+        try {
+            $localCfg = Get-Content -LiteralPath $localCfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        } catch {
+            Write-Warning "读取 $localCfgPath 失败：$($_.Exception.Message)"
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($SyncDir)) {
+        if ($null -ne $localCfg -and -not [string]::IsNullOrWhiteSpace($localCfg.syncDir)) {
+            $SyncDir = [string]$localCfg.syncDir
+        } elseif (-not [string]::IsNullOrWhiteSpace($env:DWB_SYNC_DIR)) {
+            $SyncDir = $env:DWB_SYNC_DIR
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($CloudUrl)) {
+        if ($null -ne $localCfg -and -not [string]::IsNullOrWhiteSpace($localCfg.cloudUrl)) {
+            $CloudUrl = [string]$localCfg.cloudUrl
+        } elseif (-not [string]::IsNullOrWhiteSpace($env:DWB_CLOUD_URL)) {
+            $CloudUrl = $env:DWB_CLOUD_URL
+        } else {
+            $CloudUrl = "https://pan.xunlei.com/?filter=done&path=%2Fgithub%2FDWB"
+        }
+    }
+
+    $openCloud = $true
+    if ($NoOpenCloud) {
+        $openCloud = $false
+    } elseif ($null -ne $localCfg -and $null -ne $localCfg.PSObject.Properties["openCloud"]) {
+        $openCloud = [bool]$localCfg.openCloud
+    }
+
+    $zipPaths = @()
+    foreach ($flavor in $flavors) {
+        $zp = Join-Path $distRoot "$($flavor.Name).zip"
+        if (Test-Path -LiteralPath $zp) {
+            $zipPaths += $zp
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($SyncDir) -and $zipPaths.Count -gt 0) {
+        Write-Host "`n=== Syncing Release Archives ===" -ForegroundColor Cyan
+        if (-not (Test-Path -LiteralPath $SyncDir)) {
+            New-Item -ItemType Directory -Path $SyncDir -Force | Out-Null
+        }
+        foreach ($zp in $zipPaths) {
+            $fileName = Split-Path -Leaf $zp
+            $dest = Join-Path $SyncDir $fileName
+            Copy-Item -LiteralPath $zp -Destination $dest -Force
+            Write-Host " -> 已同步至 $dest" -ForegroundColor Green
+        }
+    }
+
+    if ($openCloud -and -not [string]::IsNullOrWhiteSpace($CloudUrl)) {
+        Write-Host "`n=== Opening Cloud Drive ===" -ForegroundColor Cyan
+        Write-Host " -> 正在打开云盘目录页：$CloudUrl"
+        Start-Process $CloudUrl
+        if ([string]::IsNullOrWhiteSpace($SyncDir) -and $zipPaths.Count -gt 0) {
+            Start-Process explorer.exe -ArgumentList "/select,`"$($zipPaths[0])`""
+        }
+    }
 }

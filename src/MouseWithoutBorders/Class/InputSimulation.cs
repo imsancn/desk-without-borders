@@ -326,6 +326,82 @@ namespace MouseWithoutBorders.Class
             return input;
         }
 
+        private static INPUT MoveInput(in MOUSEDATA move, bool relative)
+        {
+            INPUT input = relative ? default : DesktopInput(move.X, move.Y);
+            if (relative)
+            {
+                input.mi.dx = ReceivedMouseMoves.Decode(move.X);
+                input.mi.dy = ReceivedMouseMoves.Decode(move.Y);
+            }
+
+            input.mi.dwFlags = (int)(relative ? MOUSEEVENTF.MOVE : MOUSEEVENTF.MOVE | MOUSEEVENTF.ABSOLUTE);
+            MarkInjected(ref input);
+            return input;
+        }
+
+        internal static INPUT64 MoveInput64(in MOUSEDATA move, bool relative) =>
+            ToNative64(MoveInput(move, relative));
+
+        // Keep every delta as a distinct INPUT. Summing them changes pointer
+        // acceleration. Prefer the WinRT injector when available with counted
+        // echo tracking, and fall back to marked SendInput batches otherwise.
+        internal static unsafe int SendMoveBatch(ReadOnlySpan<MOUSEDATA> moves, bool relative)
+        {
+            if (moves.Length is < 2 or > ReceivedMouseMoves.RelativeCapacity)
+            {
+                return 0;
+            }
+
+            if (NativeMethods.InjectMouseInputAvailable && Injector != null &&
+                Environment.CurrentManagedThreadId != Common.InputCallbackThreadID)
+            {
+                lock (WinRtMoveLock)
+                {
+                    if (NativeMethods.InjectMouseInputAvailable && Injector != null)
+                    {
+                        var batch = new InjectedInputMouseInfo[moves.Length];
+                        for (int i = 0; i < moves.Length; i++)
+                        {
+                            batch[i] = MouseInputToInjectedInputMouseInfo(MoveInput(moves[i], relative).mi);
+                        }
+
+                        try
+                        {
+                            Common.PaintCount = 0;
+                            InputHook.ExpectWinRtMove(moves.Length);
+                            Injector.InjectMouseInput(batch);
+                            return moves.Length;
+                        }
+                        catch (Exception ex)
+                        {
+                            InputHook.CancelWinRtMove(moves.Length);
+                            if (System.Threading.Interlocked.Exchange(ref injectorFailureLogged, 1) == 0)
+                            {
+                                Logger.Log($"InjectMouseInput batch failed, falling back to SendInput. {ex.Message}");
+                            }
+
+                            NativeMethods.InjectMouseInputAvailable = false;
+                        }
+                    }
+                }
+            }
+
+            if (!Environment.Is64BitProcess)
+            {
+                return 0;
+            }
+
+            INPUT64* native = stackalloc INPUT64[moves.Length];
+            for (int i = 0; i < moves.Length; i++)
+            {
+                native[i] = MoveInput64(moves[i], relative);
+            }
+
+            Common.PaintCount = 0;
+            return (int)NativeMethods.SendInputBatch64((uint)moves.Length, native, InputSize);
+        }
+
         // Md.X, Md.Y is from 0 to 65535
         internal static uint SendMouse(MOUSEDATA md)
         {

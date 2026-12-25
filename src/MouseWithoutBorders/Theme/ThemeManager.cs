@@ -57,16 +57,33 @@ internal static class ThemeManager
     {
         try
         {
-            using RegistryKey key = Registry.CurrentUser.OpenSubKey(PersonalizeSubKey, writable: false);
-            object value = key?.GetValue(AppsUseLightThemeValue);
-            if (value is int intValue)
+            RegistryKey key = null;
+            if (Program.IsRunningAsSystem())
             {
-                return intValue == 0;
+                try
+                {
+                    var sid = Program.GetInteractiveSessionUserSid(System.Diagnostics.Process.GetCurrentProcess().SessionId);
+                    key = Registry.Users.OpenSubKey($@"{sid.Value}\{PersonalizeSubKey}", writable: false);
+                }
+                catch
+                {
+                    key = null;
+                }
             }
 
-            if (value != null && int.TryParse(value.ToString(), out int parsed))
+            key ??= Registry.CurrentUser.OpenSubKey(PersonalizeSubKey, writable: false);
+            using (key)
             {
-                return parsed == 0;
+                object value = key?.GetValue(AppsUseLightThemeValue);
+                if (value is int intValue)
+                {
+                    return intValue == 0;
+                }
+
+                if (value != null && int.TryParse(value.ToString(), out int parsed))
+                {
+                    return parsed == 0;
+                }
             }
         }
         catch (Exception)

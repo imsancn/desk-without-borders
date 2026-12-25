@@ -55,7 +55,7 @@ namespace MouseWithoutBordersService
             MaxTokenInfoClass,  // MaxTokenInfoClass should always be the last enum
         }
 
-        [StructLayout(LayoutKind.Sequential)]
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct STARTUPINFO
         {
             internal int cb;
@@ -224,7 +224,7 @@ namespace MouseWithoutBordersService
         private static extern bool LookupPrivilegeValue(IntPtr lpSystemName, string lpname, [MarshalAs(UnmanagedType.Struct)] ref LUID lpLuid);
 
         [SuppressMessage("Microsoft.Globalization", "CA2101:SpecifyMarshalingForPInvokeStringArguments", Justification = "Dotnet port with style preservation")]
-        [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUser", SetLastError = true, CharSet = CharSet.Ansi, CallingConvention = CallingConvention.StdCall)]
+        [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", SetLastError = true, CharSet = CharSet.Unicode, CallingConvention = CallingConvention.StdCall)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool CreateProcessAsUser(IntPtr hToken, string lpApplicationName, string lpCommandLine, ref SECURITY_ATTRIBUTES lpProcessAttributes, ref SECURITY_ATTRIBUTES lpThreadAttributes, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, int dwCreationFlags, IntPtr lpEnvironment, string lpCurrentDirectory, ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
 
@@ -250,6 +250,74 @@ namespace MouseWithoutBordersService
         [DllImport("userenv.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool CreateEnvironmentBlock(ref IntPtr lpEnvironment, IntPtr hToken, [MarshalAs(UnmanagedType.Bool)] bool bInherit);
+
+        [DllImport("userenv.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DestroyEnvironmentBlock(IntPtr lpEnvironment);
+
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool WTSQueryUserToken(uint sessionId, out IntPtr phToken);
+
+        [DllImport("shell32.dll")]
+        private static extern int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr ppszPath);
+
+        [DllImport("ole32.dll")]
+        private static extern void CoTaskMemFree(IntPtr pv);
+
+        private static Guid FolderIdLocalAppData = new Guid("F1B32785-6FBA-4FCF-9D55-7B8E7F157091");
+
+        internal static bool TryGetActiveConsoleUserLocalAppData(out string path)
+        {
+            path = null;
+            IntPtr hUserToken = IntPtr.Zero;
+            IntPtr pPath = IntPtr.Zero;
+            try
+            {
+                uint sessionId = WTSGetActiveConsoleSessionId();
+                int waitCount = 10;
+                while (sessionId == 0xFFFFFFFF && waitCount > 0)
+                {
+                    waitCount--;
+                    Thread.Sleep(300);
+                    sessionId = WTSGetActiveConsoleSessionId();
+                }
+
+                if (sessionId == 0xFFFFFFFF || !WTSQueryUserToken(sessionId, out hUserToken) || hUserToken == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                int hr = SHGetKnownFolderPath(ref FolderIdLocalAppData, 0, hUserToken, out pPath);
+                if (hr == 0 && pPath != IntPtr.Zero)
+                {
+                    string resolved = Marshal.PtrToStringUni(pPath);
+                    if (!string.IsNullOrWhiteSpace(resolved))
+                    {
+                        path = resolved;
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (pPath != IntPtr.Zero)
+                {
+                    CoTaskMemFree(pPath);
+                }
+
+                if (hUserToken != IntPtr.Zero)
+                {
+                    CloseHandle(hUserToken);
+                }
+            }
+        }
 
         [DllImport("sas.dll", SetLastError = true)]
         internal static extern IntPtr SendSAS([MarshalAs(UnmanagedType.Bool)] bool AsUser);
@@ -335,35 +403,56 @@ namespace MouseWithoutBordersService
 
                 // Launch the process
                 PROCESS_INFORMATION pi = default(PROCESS_INFORMATION);
-                bool rv = CreateProcessAsUser(
-                    hUserTokenDup,            // client's access token
-                    null,                   // file to execute
-                    CommandLine,            // command line
-                    ref sa,                 // pointer to process SECURITY_ATTRIBUTES
-                    ref sa,                 // pointer to thread SECURITY_ATTRIBUTES
-                    false,                  // handles are not inheritable
-                    (int)dwCreationFlags,   // creation flags
-                    pEnv,                   // pointer to new environment block
-                    null,                   // name of current directory
-                    ref si,                 // pointer to STARTUPINFO structure
-                    out pi); // receives information about new process
-
-                // GetLastError should be nonezero
-                int createProcessAsUserRv = Marshal.GetLastWin32Error();
-
-                // Close handles task
-                CloseHandle(hProcess);
-                CloseHandle(hUserTokenDup);
-                CloseHandle(hPToken);
-
-                if (rv)
+                bool rv = false;
+                try
                 {
-                    return true;
+                    rv = CreateProcessAsUser(
+                        hUserTokenDup,            // client's access token
+                        null,                   // file to execute
+                        CommandLine,            // command line
+                        ref sa,                 // pointer to process SECURITY_ATTRIBUTES
+                        ref sa,                 // pointer to thread SECURITY_ATTRIBUTES
+                        false,                  // handles are not inheritable
+                        (int)dwCreationFlags,   // creation flags
+                        pEnv,                   // pointer to new environment block
+                        null,                   // name of current directory
+                        ref si,                 // pointer to STARTUPINFO structure
+                        out pi); // receives information about new process
                 }
-                else
+                finally
                 {
-                    return false;
+                    if (pi.hThread != IntPtr.Zero)
+                    {
+                        CloseHandle(pi.hThread);
+                    }
+
+                    if (pi.hProcess != IntPtr.Zero)
+                    {
+                        CloseHandle(pi.hProcess);
+                    }
+
+                    if (pEnv != IntPtr.Zero)
+                    {
+                        DestroyEnvironmentBlock(pEnv);
+                    }
+
+                    if (hProcess != IntPtr.Zero)
+                    {
+                        CloseHandle(hProcess);
+                    }
+
+                    if (hUserTokenDup != IntPtr.Zero)
+                    {
+                        CloseHandle(hUserTokenDup);
+                    }
+
+                    if (hPToken != IntPtr.Zero)
+                    {
+                        CloseHandle(hPToken);
+                    }
                 }
+
+                return rv;
             }
             catch (Exception)
             {

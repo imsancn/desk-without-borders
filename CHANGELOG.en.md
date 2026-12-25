@@ -4,6 +4,15 @@
 
 ---
 
+## v1.6.0
+
+1. **Service mode management**: Added `ServiceModeManager` to handle `DWB.Service` installation, start/stop lifecycle, and interactive user config resolution, plus improved service launching and theme/tray icon handling under SYSTEM/elevated sessions.
+2. **Batched received mouse moves**: Added `ReceivedMouseMoves` to submit consecutive same-direction relative deltas in batches away from screen edges, reducing high-frequency input overhead and jitter.
+3. **TCP transport diagnostics**: Added `TcpConnectionStats` (Windows `SIO_TCP_INFO`) to sample RTT, bytes in flight, retransmissions, and timeout episodes without sending probes, integrated into the performance chart and debug overlay.
+4. **Post-build sync & expanded tests**: Updated `scripts/build-all.ps1` with `-SyncDir`, `-CloudUrl`, `-NoOpenCloud`, and `scripts/upload.local.json` support; added `ReceivedMoveTests` and extended dispatcher and loopback unit tests.
+
+---
+
 ## v1.5.0
 
 1. **Cross-screen input** — Each connection has its own outgoing queue. Screen switches send the switch notification before the initial pointer position. On disconnect, DWB releases only keys and mouse buttons pressed through that connection.

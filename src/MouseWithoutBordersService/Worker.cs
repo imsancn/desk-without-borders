@@ -50,51 +50,105 @@ namespace MouseWithoutBordersService
 #endif
         }
 
+        private string ResolveDwbExecutablePath()
+        {
+            string basePath = Path.Combine(AppContext.BaseDirectory, processName + ".exe");
+            if (File.Exists(basePath))
+            {
+                return basePath;
+            }
+
+            string dir = Path.GetDirectoryName(myBinary) ?? string.Empty;
+            return Path.Combine(dir, processName + ".exe");
+        }
+
+        private void TerminateExistingDwbInSession(int sessionId)
+        {
+            if (sessionId < 0)
+            {
+                return;
+            }
+
+            try
+            {
+                Process[] existing = Process.GetProcessesByName(processName);
+                foreach (Process p in existing)
+                {
+                    try
+                    {
+                        if (p.SessionId == sessionId)
+                        {
+                            Log($"Terminating existing {processName} PID={p.Id} in session {sessionId}.");
+                            p.Kill(entireProcessTree: false);
+                            _ = p.WaitForExit(3000);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log($"Failed terminating existing {processName}: {ex.Message}");
+                    }
+                    finally
+                    {
+                        p.Dispose();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log($"Error enumerating existing {processName}: {ex.Message}");
+            }
+        }
+
         private int RunMeUnderSystemAccount(int noOfTry, string activeDesktop, string userLocalAppDataPath)
         {
             int rv = 0;
 
             try
             {
-                string me = "\"" + Path.GetDirectoryName(myBinary) + "\\" + processName + "\"";
+                string dwbExe = ResolveDwbExecutablePath();
+                string me = $"\"{dwbExe}\"";
+                string appDataArg = string.IsNullOrWhiteSpace(userLocalAppDataPath) ? string.Empty : $" \"{userLocalAppDataPath}\"";
                 int waitCount = 20;
 
-                while (NativeMethods.WTSGetActiveConsoleSessionId() == 0xFFFFFFFF && waitCount > 0)
+                uint activeSession = NativeMethods.WTSGetActiveConsoleSessionId();
+                while (activeSession == 0xFFFFFFFF && waitCount > 0)
                 {
                     waitCount--;
                     LogDebug("The session is detached/attached.");
                     Thread.Sleep(500);
+                    activeSession = NativeMethods.WTSGetActiveConsoleSessionId();
                 }
+
+                int targetSessionId = activeSession == 0xFFFFFFFF ? -1 : (int)activeSession;
+                TerminateExistingDwbInSession(targetSessionId);
 
                 LogDebug("====================");
                 if (activeDesktop != null)
                 {
-                    LogDebug($"Executing {me} on [{activeDesktop}], {NativeMethods.WTSGetActiveConsoleSessionId()}");
-                    rv += NativeMethods.CreateProcessAsSystemAccountOnSpecificDesktop(me + " \"" + activeDesktop + "\"" + userLocalAppDataPath, activeDesktop, noOfTry) ? 1 : 0;
+                    LogDebug($"Executing {me} on [{activeDesktop}], {activeSession}");
+                    rv += NativeMethods.CreateProcessAsSystemAccountOnSpecificDesktop($"{me} \"{activeDesktop}\"{appDataArg}", activeDesktop, noOfTry) ? 1 : 0;
                 }
                 else
                 {
-                    LogDebug($"Executing {me} winlogon, {NativeMethods.WTSGetActiveConsoleSessionId()}");
-                    rv += NativeMethods.CreateProcessAsSystemAccountOnSpecificDesktop(me + " \"winlogon\" " + userLocalAppDataPath, "winlogon", noOfTry) ? 1 : 0;
+                    // Launch default desktop FIRST so it initializes settings and migrates plaintext SecurityKey -> DPAPI before winlogon reads it.
+                    LogDebug($"Executing {me} default, {activeSession}");
+                    rv += NativeMethods.CreateProcessAsSystemAccountOnSpecificDesktop($"{me} \"default\"{appDataArg}", "default", noOfTry) ? 1 : 0;
+
+                    Thread.Sleep(600);
+
+                    LogDebug($"Executing {me} winlogon, {activeSession}");
+                    rv += NativeMethods.CreateProcessAsSystemAccountOnSpecificDesktop($"{me} \"winlogon\"{appDataArg}", "winlogon", noOfTry) ? 1 : 0;
                     LogDebug("====================");
 
-                    // BEGIN: This may happen in some slow machine, this is a tentative fix
-                    // http://social.msdn.microsoft.com/Forums/en-CA/clr/thread/9f00bdf0-3ea7-4a1f-b5a7-9b5bbc009888
-                    Thread.Sleep(1000);
-
-                    // END
-                    LogDebug($"Executing {me} default, {NativeMethods.WTSGetActiveConsoleSessionId()}");
-                    rv += NativeMethods.CreateProcessAsSystemAccountOnSpecificDesktop(me + " \"default\" " + userLocalAppDataPath, "default", noOfTry) ? 1 : 0;
-
-                    if (appSessionId >= 0 && appSessionId != NativeMethods.WTSGetActiveConsoleSessionId())
+                    if (appSessionId >= 0 && appSessionId != targetSessionId)
                     {
-                        Thread.Sleep(1000);
-                        LogDebug($"Executing {me} default, {(appSessionId >= 0 ? appSessionId : (int)NativeMethods.WTSGetActiveConsoleSessionId())}");
-                        rv += NativeMethods.CreateProcessAsSystemAccountOnSpecificDesktop(me + " \"default\" " + userLocalAppDataPath, "default", noOfTry, appSessionId) ? 1 : 0;
+                        Thread.Sleep(600);
+                        LogDebug($"Executing {me} default on session {appSessionId}");
+                        rv += NativeMethods.CreateProcessAsSystemAccountOnSpecificDesktop($"{me} \"default\"{appDataArg}", "default", noOfTry, appSessionId) ? 1 : 0;
 
-                        Thread.Sleep(1000);
-                        LogDebug("Executing " + me + " \"winlogon\" on session " + appSessionId.ToString(CultureInfo.InvariantCulture));
-                        rv += NativeMethods.CreateProcessAsSystemAccountOnSpecificDesktop(me + " \"winlogon\" " + userLocalAppDataPath, "winlogon", noOfTry, appSessionId) ? 1 : 0;
+                        Thread.Sleep(600);
+                        LogDebug($"Executing {me} winlogon on session {appSessionId}");
+                        rv += NativeMethods.CreateProcessAsSystemAccountOnSpecificDesktop($"{me} \"winlogon\"{appDataArg}", "winlogon", noOfTry, appSessionId) ? 1 : 0;
                         LogDebug("====================");
                     }
                 }
@@ -112,27 +166,39 @@ namespace MouseWithoutBordersService
         public Task StartAsync(CancellationToken cancellationToken)
         {
             var args = _cmdArgs;
-            string userLocalAppDataPath = args.Length > 1 && args[1] != null ? args[1].Trim() : null;
+            string userLocalAppDataPath = null;
+            if (args != null && args.Length > 1 && !string.IsNullOrWhiteSpace(args[1]))
+            {
+                string candidate = args[1].Trim().Trim('"');
+                if (Path.IsPathRooted(candidate))
+                {
+                    userLocalAppDataPath = candidate;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(userLocalAppDataPath) &&
+                NativeMethods.TryGetActiveConsoleUserLocalAppData(out string resolvedAppData))
+            {
+                userLocalAppDataPath = resolvedAppData;
+            }
 
             int noOfTry = 30;
             bool isLoggingOff = false;
             bool isByWindows = false;
             string activeDesktop = null;
-            int successRunCount, expectedRunCount, processCount;
 
             try
             {
-                successRunCount = RunMeUnderSystemAccount(noOfTry, activeDesktop, userLocalAppDataPath);
+                int successRunCount = RunMeUnderSystemAccount(noOfTry, activeDesktop, userLocalAppDataPath);
 
                 Process[] p = Process.GetProcessesByName(processName);
-                processCount = p != null ? p.Length : 0;
-                expectedRunCount = 2;
-                LogDebug($"successRunCount = {successRunCount}, processCount = {processCount}");
+                int processCount = p != null ? p.Length : 0;
+                const int expectedRunCount = 2;
+                Log($"Service launched {successRunCount} instance(s), running {processName} count = {processCount}.");
 
                 if (isLoggingOff || isByWindows)
                 {
                     int c = 0;
-
                     while ((successRunCount < expectedRunCount || processCount < expectedRunCount) && c++ < 30)
                     {
                         Thread.Sleep(5000);
@@ -140,35 +206,19 @@ namespace MouseWithoutBordersService
                         Thread.Sleep(5000);
                         p = Process.GetProcessesByName(processName);
                         processCount = p != null ? p.Length : 0;
-
-                        LogDebug($"successRunCount(2) = {successRunCount}, processCount = {processCount}");
                     }
-
-                    Thread.Sleep(30000);
-
-                    p = Process.GetProcessesByName(processName);
-                    if (p == null || p.Length < 2)
-                    {
-                        LogDebug("Found none or one process, one more try...");
-                        successRunCount = RunMeUnderSystemAccount(noOfTry, activeDesktop, userLocalAppDataPath);
-                        Thread.Sleep(5000);
-                        p = Process.GetProcessesByName(processName);
-                        processCount = p != null ? p.Length : 0;
-                        LogDebug($"successRunCount(3) = {successRunCount}, processCount = {processCount}");
-                    }
-                }
-                else
-                {
-                    RunMeUnderSystemAccount(noOfTry, null, userLocalAppDataPath);
                 }
             }
             catch (Exception ex)
             {
                 Log($"Exception: {ex.Message}");
-                Thread.Sleep(1000);
             }
 
-            CmdArgs.StopServiceDelegate();
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(500);
+                _lifetime.StopApplication();
+            });
             return Task.CompletedTask;
         }
 
