@@ -120,7 +120,6 @@ internal static class InitAndCleanup
         }
 
         bool dummy = Setting.Values.DrawMouseEx;
-        Common.Is64bitOS = IntPtr.Size == 8;
         Common.tcpPort = Setting.Values.TcpPort;
         WinAPI.GetScreenConfig();
         Package.PackageSent = new PackageMonitor(0);

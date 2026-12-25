@@ -4,8 +4,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -67,42 +69,93 @@ internal static class Receiver
 
     internal static void Disconnected(TcpSk tcp) => Injected.Release(tcp, wholePeer: false, Inject);
 
-    internal static void ProcessPackage(DATA package, TcpSk tcp)
+    internal static void FinishExplorerDrag(long generation) => Injected.EndExplorerDrag(generation, Inject);
+
+    private static async Task ExpireExplorerDrag(Action release)
+    {
+        // The helper normally completes first. A missing helper or a canceled
+        // check must not leave the remote left button pressed indefinitely.
+        await Task.Delay(1000).ConfigureAwait(false);
+        try
+        {
+            release();
+        }
+        catch (Exception error)
+        {
+            Logger.Log(error);
+        }
+    }
+
+    // Only the main reader consumes the stream. A clipboard fragment is
+    // connection-local, while a complete End shares the peer dedup window.
+    internal static bool AcceptMessage(DATA package, TcpSk tcp, bool allowClipboard, Func<MemoryStream, bool, long, Task> commit)
     {
         if (package.Type is PackageType.ClipboardText or PackageType.ClipboardImage)
         {
-            if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
+            if (allowClipboard)
             {
                 tcp.ClipboardFragments.Append(in package.Packet, Environment.TickCount64, Clipboard.Revision);
             }
 
-            return;
+            return false;
         }
 
         if (package.Type == PackageType.ClipboardDataEnd)
         {
             long revision = Clipboard.Revision;
             using var content = tcp.ClipboardFragments.Complete(Environment.TickCount64, revision, out bool image);
-            if (content != null && !Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop &&
-                PreProcess(package, tcp.Peer))
+            if (content != null && allowClipboard && PreProcess(package, tcp.Peer))
             {
-                Clipboard.ReceiveInstantClipboard(content, image, revision);
+                tcp.Peer.TrackClipboardWrite(commit(content, image, revision));
+            }
+
+            return false;
+        }
+
+        if (!PreProcess(package, tcp.Peer))
+        {
+            return false;
+        }
+
+        if (package.Type == PackageType.Keyboard && (Keys)package.Kd.wVk is Keys.V or Keys.Insert &&
+            (package.Kd.dwFlags & (int)WM.LLKHF.UP) == 0 && !tcp.Peer.WaitForPaste())
+        {
+            Logger.Log("Timed out waiting for the clipboard UI before a possible paste.");
+        }
+
+        return true;
+    }
+
+    internal static void ProcessPackage(DATA package, TcpSk tcp, SocketStuff connection)
+    {
+        if ((package.Type & ~(PackageType.MatrixSwapFlag | PackageType.MatrixTwoRowFlag)) == PackageType.Matrix)
+        {
+            // As with instant clipboard groups, deduplicate the completed
+            // update. Two sockets must never contribute half a layout each.
+            if (tcp.Matrix.Append(package) is { } names && PreProcess(package, tcp.Peer))
+            {
+                Interlocked.Add(ref Package.PackageReceived.Matrix, MachineStuff.MAX_MACHINE);
+                MachineStuff.UpdateMachineMatrix(names, package.Type);
             }
 
             return;
         }
 
-        if (!PreProcess(package, tcp.Peer))
+        if (!AcceptMessage(package, tcp, !Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop,
+            Clipboard.ReceiveInstantClipboard))
         {
             return;
         }
 
+        bool measureInput = PerformanceDiagnostics.Enabled && package.Type is PackageType.Mouse or PackageType.Keyboard;
+        long start = measureInput ? Stopwatch.GetTimestamp() : 0;
         switch (package.Type)
         {
             case PackageType.Keyboard:
-                Package.PackageReceived.Keyboard++;
+                Interlocked.Increment(ref Package.PackageReceived.Keyboard);
                 if (package.Des == Common.MachineID || package.Des == ID.ALL)
                 {
+                    tcp.Peer.MarkInput();
                     JustGotAKey = Common.GetTick();
 
                     // NOTE(@yuyoyuppe): disabled to drop elevation requirement
@@ -118,18 +171,23 @@ internal static class Receiver
                     }
 
                     Injected.Inject(tcp, package.Packet, Inject);
+                    if (measureInput)
+                    {
+                        PerformanceDiagnostics.RecordReceivedInput(tcp.MachineName, Stopwatch.GetTimestamp() - start);
+                    }
                 }
 
                 break;
 
             case PackageType.Mouse:
-                Package.PackageReceived.Mouse++;
+                Interlocked.Increment(ref Package.PackageReceived.Mouse);
 
                 if (package.Des == Common.MachineID || package.Des == ID.ALL)
                 {
-                    if (MachineStuff.desMachineID != Common.MachineID)
+                    tcp.Peer.MarkInput();
+                    if (Common.DesMachineID != Common.MachineID)
                     {
-                        MachineStuff.NewDesMachineID = Common.DesMachineID = Common.MachineID;
+                        RequestLocalControl(connection, tcp);
                     }
 
                     // NOTE(@yuyoyuppe): disabled to drop elevation requirement
@@ -166,20 +224,12 @@ internal static class Receiver
 
                             _ = NativeMethods.GetCursorPos(ref lastXY);
 
-                            Point p = MachineStuff.MoveToMyNeighbourIfNeeded(lastXY.X, lastXY.Y, Common.MachineID);
-
+                            Point p = MachineStuff.MoveToMyNeighbourIfNeeded(
+                                lastXY.X, lastXY.Y, Common.MachineID, Setting.Values.Input, out ID next, remoteRequest: true);
                             if (!p.IsEmpty)
                             {
                                 Clipboard.HasSwitchedMachineSinceLastCopy = true;
-
-                                Logger.LogDebug(string.Format(
-                                    CultureInfo.CurrentCulture,
-                                    "***** Controlled Machine: newDesMachineIdEx set = [{0}]. Mouse is now at ({1},{2})",
-                                    MachineStuff.newDesMachineIdEx,
-                                    lastXY.X,
-                                    lastXY.Y));
-
-                                Common.SendNextMachine(package.Src, MachineStuff.newDesMachineIdEx, p);
+                                Common.SendNextMachine(connection, tcp, next, p);
                             }
                         }
                         else
@@ -204,33 +254,54 @@ internal static class Receiver
                         _ = NativeMethods.GetCursorPos(ref lastXY);
                     }
 
+                    if (measureInput)
+                    {
+                        PerformanceDiagnostics.RecordReceivedInput(tcp.MachineName, Stopwatch.GetTimestamp() - start);
+                    }
+
                     Common.LastX = lastXY.X;
                     Common.LastY = lastXY.Y;
                     CustomCursor.ShowFakeMouseCursor(Common.LastX, Common.LastY);
                 }
 
-                DragDrop.DragDropStep01(package.Md.dwFlags);
+                DragDrop.DragDropStep01(package.Md.dwFlags, remote: true);
                 DragDrop.DragDropStep09(package.Md.dwFlags);
                 break;
 
             case PackageType.NextMachine:
                 Logger.LogDebug("PackageType.NextMachine received!");
 
-                if (Event.IsSwitchingByMouseEnabled())
+                ControlSession session = Common.ActiveControl;
+                if (package.Src == (ID)tcp.MachineId && package.Des == Common.MachineID && session.IsCurrentPeer(tcp))
                 {
-                    Event.PrepareToSwitchToMachine((ID)package.Md.WheelDelta, new Point(package.Md.X, package.Md.Y));
+                    var position = new Point(package.Md.X, package.Md.Y);
+                    ID target = (ID)package.Md.WheelDelta;
+                    Common.DoSomethingInTheInputCallbackThread(() =>
+                    {
+                        if (IsCurrentConnection(connection, tcp, session) && session.IsCurrentPeer(tcp) &&
+                            Event.IsSwitchingByMouseEnabled(Setting.Values.Input) &&
+                            position.X is >= 0 and <= 65535 && position.Y is >= 0 and <= 65535)
+                        {
+                            Event.TrySwitch(target, position, byMouse: true);
+                        }
+                    }, blocking: false);
                 }
 
                 break;
 
             case PackageType.ExplorerDragDrop:
-                Package.PackageReceived.ExplorerDragDrop++;
+                Interlocked.Increment(ref Package.PackageReceived.ExplorerDragDrop);
+                if (package.Des == Common.MachineID && DragDrop.MouseDown)
+                {
+                    Injected.BeginExplorerDrag(tcp, DragDrop.ValidationGeneration);
+                }
+
                 DragDrop.DragDropStep03(package);
                 break;
 
             case PackageType.Heartbeat:
             case PackageType.Heartbeat_ex:
-                Package.PackageReceived.Heartbeat++;
+                Interlocked.Increment(ref Package.PackageReceived.Heartbeat);
 
                 Encryption.GeneratedKey = Encryption.GeneratedKey || package.Type == PackageType.Heartbeat_ex;
 
@@ -264,13 +335,13 @@ internal static class Receiver
                 break;
 
             case PackageType.Awake:
-                Package.PackageReceived.Heartbeat++;
+                Interlocked.Increment(ref Package.PackageReceived.Heartbeat);
                 _ = MachineStuff.AddToMachinePool(package);
                 Common.HumanBeingDetected();
                 break;
 
             case PackageType.Hello:
-                Package.PackageReceived.Hello++;
+                Interlocked.Increment(ref Package.PackageReceived.Hello);
                 Common.SendHeartBeat();
                 string newMachine = MachineStuff.AddToMachinePool(package);
                 if (Setting.Values.MachineMatrixString == null)
@@ -285,36 +356,35 @@ internal static class Receiver
                 break;
 
             case PackageType.Hi:
-                Package.PackageReceived.Hello++;
+                Interlocked.Increment(ref Package.PackageReceived.Hello);
                 break;
 
             case PackageType.ByeBye:
-                Package.PackageReceived.ByeBye++;
-                Common.ProcessByeByeMessage(package);
+                Interlocked.Increment(ref Package.PackageReceived.ByeBye);
+                Common.ProcessByeByeMessage(package, connection, tcp);
                 break;
 
             case PackageType.Clipboard:
-                Package.PackageReceived.Clipboard++;
-                if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
+                Interlocked.Increment(ref Package.PackageReceived.Clipboard);
+                if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop && package.Src == (ID)tcp.MachineId &&
+                    (package.Des == Common.MachineID || package.Des == ID.ALL))
                 {
-                    Clipboard.clipboardCopiedTime = Common.GetTick();
-                    GetNameOfMachineWithClipboardData(package);
+                    Clipboard.Announce(tcp.MachineName, connection.ConnectionLifetime);
                     SignalBigClipboardData();
                 }
 
                 break;
 
             case PackageType.MachineSwitched:
-                if (Common.GetTick() - Clipboard.clipboardCopiedTime < Clipboard.BIG_CLIPBOARD_DATA_TIMEOUT && (package.Des == Common.MachineID))
+                if (package.Des == Common.MachineID && package.Src == (ID)tcp.MachineId)
                 {
-                    Clipboard.clipboardCopiedTime = 0;
-                    Clipboard.GetRemoteClipboard("PackageType.MachineSwitched");
+                    Clipboard.PullPending("PackageType.MachineSwitched");
                 }
 
                 break;
 
             case PackageType.ClipboardCapture:
-                Package.PackageReceived.Clipboard++;
+                Interlocked.Increment(ref Package.PackageReceived.Clipboard);
                 if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
                 {
                     if (package.Des == Common.MachineID || package.Des == ID.ALL)
@@ -327,7 +397,7 @@ internal static class Receiver
                 break;
 
             case PackageType.CaptureScreenCommand:
-                Package.PackageReceived.Clipboard++;
+                Interlocked.Increment(ref Package.PackageReceived.Clipboard);
                 if (package.Des == Common.MachineID || package.Des == ID.ALL)
                 {
                     Common.SendImage(package.Src, Common.CaptureScreen());
@@ -336,55 +406,46 @@ internal static class Receiver
                 break;
 
             case PackageType.ClipboardAsk:
-                Package.PackageReceived.ClipboardAsk++;
+                Interlocked.Increment(ref Package.PackageReceived.ClipboardAsk);
 
-                if (package.Des == Common.MachineID && Common.Sk is { } owner)
+                if (package.Des == Common.MachineID && ReferenceEquals(connection, Common.Sk))
                 {
-                    _ = Task.Run(() =>
+                    var owner = connection;
+                    string name = package.MachineName;
+                    var action = package.PostAction;
+                    if (!BulkTransfer.TryStart(nameof(PackageType.ClipboardAsk), owner.ConnectionLifetime, () =>
                     {
-                        try
+                        string remoteMachine = name;
+                        using var client = Clipboard.ConnectToRemoteClipboardSocket(remoteMachine, owner);
+                        var socket = client.Client;
+                        using var registration = owner.ConnectionLifetime.Register(static state => ((System.Net.Sockets.Socket)state).Dispose(), socket);
+                        bool clientPushData = true;
+                        using AuthenticatedStream stream = Clipboard.ShakeHand(ref remoteMachine, socket,
+                            isClient: true, ref clientPushData, ref action, owner);
+                        if (stream != null && !owner.ConnectionLifetime.IsCancellationRequested)
                         {
-                            System.Threading.Thread thread = Thread.CurrentThread;
-                            thread.Name = $"{nameof(PackageType.ClipboardAsk)}.{thread.ManagedThreadId}";
-                            Thread.UpdateThreads(thread);
-
-                            string remoteMachine = package.MachineName;
-                            using System.Net.Sockets.TcpClient client = Clipboard.ConnectToRemoteClipboardSocket(remoteMachine, owner);
-                            var socket = client.Client;
-                            using var registration = owner.ConnectionLifetime.Register(static state => ((System.Net.Sockets.Socket)state).Dispose(), socket);
-                            bool clientPushData = true;
-
-                            using AuthenticatedStream stream = Clipboard.ShakeHand(ref remoteMachine, socket, isClient: true, ref clientPushData, ref package.PostAction, owner);
-                            if (stream != null && !owner.ConnectionLifetime.IsCancellationRequested)
-                            {
-                                owner.SendClipboardData(stream);
-                            }
+                            owner.SendClipboardData(stream, remoteMachine);
                         }
-                        catch (Exception e) when (Clipboard.IsConnectionCancellation(e, owner.ConnectionLifetime))
-                        {
-                            Logger.LogDebug("Clipboard push canceled.");
-                        }
-                        catch (Exception e)
-                        {
-                            Logger.Log(e);
-                        }
-                    });
+                    }))
+                    {
+                        Logger.LogDebug("Clipboard push skipped: busy or shutting down.");
+                    }
                 }
 
                 break;
 
             case PackageType.ClipboardDragDrop:
-                Package.PackageReceived.ClipboardDragDrop++;
+                Interlocked.Increment(ref Package.PackageReceived.ClipboardDragDrop);
                 DragDrop.DragDropStep08(package);
                 break;
 
             case PackageType.ClipboardDragDropOperation:
-                Package.PackageReceived.ClipboardDragDrop++;
+                Interlocked.Increment(ref Package.PackageReceived.ClipboardDragDrop);
                 DragDrop.DragDropStep08_2(package);
                 break;
 
             case PackageType.ClipboardDragDropEnd:
-                Package.PackageReceived.ClipboardDragDropEnd++;
+                Interlocked.Increment(ref Package.PackageReceived.ClipboardDragDropEnd);
                 DragDrop.DragDropStep12();
                 break;
 
@@ -392,23 +453,46 @@ internal static class Receiver
                 Clipboard.HasSwitchedMachineSinceLastCopy = true;
                 Helper.MainFormDotEx(false);
                 Common.HideMouseCursor(true);
-                Injected.Release(tcp, wholePeer: true, Inject);
+                if (Injected.Release(tcp, wholePeer: true, Inject) is { } release)
+                {
+                    _ = ExpireExplorerDrag(release);
+                }
+
                 break;
 
             default:
-                if ((package.Type & PackageType.Matrix) == PackageType.Matrix)
-                {
-                    Package.PackageReceived.Matrix++;
-                    MachineStuff.UpdateMachineMatrix(package);
-                    break;
-                }
-                else
-                {
-                    // We should never get to this point!
-                    Logger.Log("Invalid package received!");
-                    return;
-                }
+                Logger.Log("Invalid package received!");
+                break;
         }
+    }
+
+    private static long localRequest = -1;
+
+    private static bool IsCurrentConnection(SocketStuff owner, TcpSk tcp, ControlSession session) =>
+        ReferenceEquals(Common.Sk, owner) && !owner.ConnectionLifetime.IsCancellationRequested &&
+        tcp.Available && ReferenceEquals(Common.ActiveControl, session);
+
+    private static void RequestLocalControl(SocketStuff owner, TcpSk tcp)
+    {
+        ControlSession session = Common.ActiveControl;
+        if (Interlocked.Exchange(ref localRequest, session.Generation) == session.Generation)
+        {
+            return;
+        }
+
+        Common.DoSomethingInTheInputCallbackThread(() =>
+        {
+            Interlocked.CompareExchange(ref localRequest, -1, session.Generation);
+            if (IsCurrentConnection(owner, tcp, session))
+            {
+                if (session.Target != ID.ALL && session.Target != (ID)tcp.MachineId && session.Destination?.Available == true)
+                {
+                    Common.SendPackage(session.Target, PackageType.HideMouse);
+                }
+
+                MachineStuff.NewDesMachineID = Common.DesMachineID = Common.MachineID;
+            }
+        }, blocking: false);
     }
 
     internal static void GetNameOfMachineWithClipboardData(DATA package)

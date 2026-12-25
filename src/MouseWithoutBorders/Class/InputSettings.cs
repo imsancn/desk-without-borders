@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Frozen;
+using System.Collections.Immutable;
 using System.Linq;
 
 using Microsoft.PowerToys.Settings.UI.Library;
@@ -19,6 +20,8 @@ internal sealed class InputSettings(MouseWithoutBordersProperties properties)
     internal bool MatrixOneRow { get; } = properties.MatrixOneRow;
     internal bool MatrixCircle { get; } = properties.WrapMouse;
     internal string MachineMatrixString { get; } = string.Join(",", properties.MachineMatrixString);
+    internal ImmutableArray<string> Matrix { get; } = properties.MachineMatrixString
+        .Select(static name => name?.Trim() ?? string.Empty).ToImmutableArray();
     internal FrozenSet<string> Machines { get; } = properties.MachineMatrixString
         .Where(static name => !string.IsNullOrWhiteSpace(name)).Select(static name => name.Trim())
         .ToFrozenSet(StringComparer.OrdinalIgnoreCase);

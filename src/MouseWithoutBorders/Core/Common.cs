@@ -93,7 +93,7 @@ internal static class Common
     private static int lastX;
     private static int lastY;
 
-    private static bool mainFormVisible = true;
+    private static volatile bool mainFormVisible = true;
     private static bool runOnLogonDesktop;
     private static bool runOnScrSaverDesktop;
 
@@ -109,7 +109,7 @@ internal static class Common
     internal const int ICON_ERROR = 4;
     internal const int JUST_GOT_BACK_FROM_SCREEN_SAVER = 9999;
 
-    internal const int NETWORK_STREAM_BUF_SIZE = 1024 * 1024;
+    internal const int NETWORK_STREAM_BUF_SIZE = 64 * 1024;
     internal static readonly EventWaitHandle EvSwitch = new(false, EventResetMode.AutoReset);
     private static Point lastPos;
 #pragma warning disable SA1307 // Accessible fields should begin with upper-case names
@@ -200,13 +200,6 @@ internal static class Common
 
     internal static int ScreenWidth => Common.screenWidth;
 
-    internal static bool Is64bitOS
-    {
-        get; set;
-
-        // set { Common.is64bitOS = value; }
-    }
-
     internal static int ToggleIconsIndex
     {
         // get { return Common.toggleIconsIndex; }
@@ -223,11 +216,15 @@ internal static class Common
 
     private static long controlGeneration;
 
-    internal static long ControlGeneration => Interlocked.Read(ref controlGeneration);
+    private static ControlSession control = new(ID.NONE, 0, null);
+
+    internal static ControlSession ActiveControl => Volatile.Read(ref control);
+
+    internal static long ControlGeneration => ActiveControl.Generation;
 
     internal static FrmScreen MainForm { get; set; }
 
-    internal static FrmMouseCursor MouseCursorForm { get; set; }
+    internal static volatile FrmMouseCursor MouseCursorForm;
 
     internal static FrmMatrix MatrixForm
     {
@@ -237,18 +234,16 @@ internal static class Common
 
     internal static ID DesMachineID
     {
-        get => MachineStuff.desMachineID;
+        get => ActiveControl.Target;
+        set => SelectControl(value, null);
+    }
 
-        set
-        {
-            if (MachineStuff.desMachineID != value)
-            {
-                Interlocked.Increment(ref controlGeneration);
-                MachineStuff.desMachineID = value;
-            }
-
-            MachineStuff.DesMachineName = MachineStuff.NameFromID(value);
-        }
+    internal static ControlSession SelectControl(ID target, TcpSk destination)
+    {
+        var next = new ControlSession(target, Interlocked.Increment(ref controlGeneration), destination);
+        MachineStuff.DesMachineName = destination?.MachineName ?? (target == ID.ALL ? null : MachineName);
+        Volatile.Write(ref control, next);
+        return next;
     }
 
     internal static ID MachineID => (ID)Setting.Values.MachineId;
@@ -484,24 +479,14 @@ internal static class Common
         }
     }
 
-    private static readonly Lock InputSimulationLock = new();
-
-    internal static void DoSomethingInTheInputSimulationThread(ThreadStart target)
-    {
-        /*
-         * For some reason, SendInput may hit deadlock if it is called in the InputHookProc thread.
-         * For now leave it as is in the caller thread which is the socket receiver thread.
-         * */
-
-        // SendInput is thread-safe but few users seem to hit a deadlock occasionally, probably a Windows bug.
-        lock (InputSimulationLock)
-        {
-            target();
-        }
-    }
-
     internal static void SendPackage(ID des, PackageType packageType)
     {
+        if (!DATA.IsExtended(packageType))
+        {
+            SendMessage(new MessagePacket { Type = packageType, Des = des });
+            return;
+        }
+
         DATA package = new();
         package.Type = packageType;
         package.Des = des;
@@ -515,32 +500,25 @@ internal static class Common
         SendPackage(ID.ALL, initial && Encryption.GeneratedKey ? PackageType.Heartbeat_ex : PackageType.Heartbeat);
     }
 
-    private static long lastSendNextMachine;
-
-    internal static void SendNextMachine(ID hostMachine, ID nextMachine, Point requestedXY)
+    internal static void SendNextMachine(SocketStuff owner, TcpSk source, ID nextMachine, Point requestedXY)
     {
-        Logger.LogDebug($"SendNextMachine: Host machine: {hostMachine}, Next machine: {nextMachine}, Requested XY: {requestedXY}");
-
-        if (GetTick() - lastSendNextMachine < 100)
+        ID controller = (ID)source.MachineId;
+        if (!ReferenceEquals(owner, Sk) || owner.ConnectionLifetime.IsCancellationRequested || !source.Available ||
+            owner.FindRoute(controller) is not { } route || !ReferenceEquals(route.Peer, source.Peer) ||
+            !source.Peer.TryRequestSwitch(Environment.TickCount64))
         {
-            Logger.LogDebug("Machine switching in progress."); // "Move Mouse relatively" mode, slow machine/network, quick/busy hand.
             return;
         }
 
-        lastSendNextMachine = GetTick();
-
-        DATA package = new();
-        package.Type = PackageType.NextMachine;
-
-        package.Des = hostMachine;
-
-        package.Md.X = requestedXY.X;
-        package.Md.Y = requestedXY.Y;
-        package.Md.WheelDelta = (int)nextMachine;
-
-        SkSend(package, null);
-
-        Logger.LogDebug("SendNextMachine done.");
+        // A delayed request must never be redirected to a new connection group.
+        route.Sender.Enqueue(new MessagePacket
+        {
+            Type = PackageType.NextMachine,
+            Src = MachineID,
+            Des = controller,
+            Id = Interlocked.Increment(ref Package.PackageID),
+            Md = new() { X = requestedXY.X, Y = requestedXY.Y, WheelDelta = (int)nextMachine },
+        }, ControlGeneration);
     }
 
     private static ulong lastInputEventCount;
@@ -623,11 +601,17 @@ internal static class Common
         SendPackage(ID.ALL, PackageType.Clipboard);
     }
 
-    internal static void ProcessByeByeMessage(DATA package)
+    internal static void ProcessByeByeMessage(DATA package, SocketStuff owner, TcpSk source)
     {
-        if (package.Src == MachineStuff.desMachineID)
+        if (!ReferenceEquals(Sk, owner) || owner.ConnectionLifetime.IsCancellationRequested || package.Src != (ID)source.MachineId)
         {
-            MachineStuff.SwitchToMachine(MachineName.Trim());
+            return;
+        }
+
+        ControlSession session = ActiveControl;
+        if (session.IsCurrentPeer(source))
+        {
+            RequestControlRecovery(owner, session, session.Destination);
         }
 
         _ = MachineStuff.RemoveDeadMachines(package.Src);
@@ -698,30 +682,30 @@ internal static class Common
 
     internal static void OpenImage(string file)
     {
-        // We want to run mspaint under the user account who ran explorer.exe (who logged in this current input desktop)
+        string paint = Path.Combine(Environment.SystemDirectory, "mspaint.exe");
+        string argument = $"\"{Path.GetFullPath(file)}\"";
+        string desktop = WinAPI.GetInputDesktop();
+        if (File.Exists(paint))
+        {
+            try
+            {
+                if (Launch.CreateProcessInInputDesktopSession($"\"{paint}\"", argument, desktop, 1) != 0)
+                {
+                    return;
+                }
+            }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode is 2 or 3)
+            {
+                // Paint may have been removed between the file check and launch.
+            }
+        }
 
-        // ImpersonateLoggedOnUserAndDoSomething(delegate()
-        // {
-        //    Process.Start("explorer", "\"" + file + "\"");
-        // });
-        _ = Launch.CreateProcessInInputDesktopSession(
-            "\"" + Environment.ExpandEnvironmentVariables(@"%SystemRoot%\System32\Mspaint.exe") +
-            "\"",
-            "\"" + file + "\"",
-            WinAPI.GetInputDesktop(),
-            1);
-
-        // CreateNormalIntegrityProcess(Environment.ExpandEnvironmentVariables(@"%SystemRoot%\System32\Mspaint.exe") +
-        // " \"" + file + "\"");
-
-        // We don't want to run mspaint as local system account
-        /*
-        ProcessStartInfo s = new ProcessStartInfo(
-            Environment.ExpandEnvironmentVariables(@"%SystemRoot%\System32\Mspaint.exe"),
-            "\"" + file + "\"");
-        s.WindowStyle = ProcessWindowStyle.Maximized;
-        Process.Start(s);
-         * */
+        // Explorer resolves the image association in the interactive user's session.
+        string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        if (Launch.CreateProcessInInputDesktopSession($"\"{explorer}\"", argument, desktop, 1) == 0)
+        {
+            throw new IOException("Could not open the screenshot in the interactive session.");
+        }
     }
 
     internal static void SendImage(string machine, string file)
@@ -858,14 +842,27 @@ internal static class Common
         SocketStuff sk = owner ?? Sk;
         if (sk == null || sk.ConnectionLifetime.IsCancellationRequested)
         {
-            Package.PackageSent.Nil++;
+            Interlocked.Increment(ref Package.PackageSent.Nil);
             return false;
         }
 
-        long generation = ControlGeneration;
+        ControlSession session = ActiveControl;
+        long generation = session.Generation;
         bool input = packet.Type is PackageType.Mouse or PackageType.Keyboard;
         bool broadcast = packet.Des == ID.ALL;
-        var machines = broadcast ? Setting.Values.Input.Machines : null;
+        if (input && packet.Des != session.Target)
+        {
+            return false;
+        }
+
+        var settings = broadcast ? Setting.Values.Input : null;
+        ReadOnlySpan<TcpSk> routes = sk.Routes;
+        var gesture = broadcast && input ? session.BroadcastGesture(packet, routes, settings) : null;
+        if (gesture != null)
+        {
+            routes = gesture;
+        }
+
         packet.Id = Interlocked.Increment(ref Package.PackageID);
         if (packet.Src == ID.NONE)
         {
@@ -873,16 +870,17 @@ internal static class Common
         }
 
         bool sent = false;
-        foreach (TcpSk route in sk.Routes)
+        foreach (TcpSk route in routes)
         {
             if (!route.Available || (broadcast
-                ? route.MachineId == exceptDes || !machines.Contains(route.MachineName.Trim())
+                ? route.MachineId == exceptDes || (gesture == null && !settings.Machines.Contains(route.MachineName.Trim()))
                 : route.MachineId != (uint)packet.Des))
             {
                 continue;
             }
 
-            if (input && !route.Peer.CanSendInput(generation))
+            if (!broadcast && (input || (packet.Des == session.Target &&
+                packet.Type is PackageType.HideMouse or PackageType.ExplorerDragDrop)) && !session.Allows(route))
             {
                 continue;
             }
@@ -900,34 +898,30 @@ internal static class Common
 
         if (!sent && !broadcast && input)
         {
-            RequestControlRecovery(sk, packet.Des, generation);
+            RequestControlRecovery(sk, session, session.Destination);
         }
 
         return sent;
     }
 
-    internal static void RequestControlRecovery(SocketStuff owner, ID target, long generation)
+    internal static void RequestControlRecovery(SocketStuff owner, ControlSession session, TcpSk failed)
     {
-        if (target is ID.ALL or ID.NONE || target != DesMachineID || generation != ControlGeneration)
+        if (!ReferenceEquals(Sk, owner) || !ReferenceEquals(ActiveControl, session) || !session.TryRecover(failed))
         {
             return;
         }
 
-        // This can be called during table publication. Do not run the switch
-        // synchronously, even if the caller happens to be on the input thread.
+        // Called during route publication as well as from the input callback.
+        // Never run a recovery inline under the table lock.
         ThreadPool.UnsafeQueueUserWorkItem(static state =>
             DoSomethingInTheInputCallbackThread(() =>
             {
                 if (ReferenceEquals(Sk, state.owner) && !state.owner.ConnectionLifetime.IsCancellationRequested &&
-                    DesMachineID == state.target && ControlGeneration == state.generation)
+                    ReferenceEquals(ActiveControl, state.session))
                 {
-                    MachineStuff.NewDesMachineID = DesMachineID = MachineID;
-                    MachineStuff.SwitchLocation.X = Event.XY_BY_PIXEL + Event.myLastX;
-                    MachineStuff.SwitchLocation.Y = Event.XY_BY_PIXEL + Event.myLastY;
-                    MachineStuff.SwitchLocation.ResetCount();
-                    EvSwitch.Set();
+                    Event.ReturnToLocal();
                 }
-            }, blocking: false), (owner, target, generation), preferLocal: false);
+            }, blocking: false), (owner, session), preferLocal: false);
     }
 
     internal static Task FlushMessageWritersAsync()
@@ -1145,30 +1139,6 @@ internal static class Common
         }
 
         return null;
-    }
-
-    internal static bool IsConnectingByAClientSocketTo(string machineName, IPAddress ip)
-    {
-        SocketStuff sk = Common.Sk;
-
-        if (sk != null)
-        {
-            lock (sk.TcpSocketsLock)
-            {
-                foreach (TcpSk t in sk.TcpSockets)
-                {
-                    if (t != null && t.IsClient && t.Status == SocketStatus.Connecting
-                        && t.BackingSocket != null && t.Address != null
-                        && t.MachineName.Equals(machineName, StringComparison.OrdinalIgnoreCase)
-                        && t.Address.ToString().Equals(ip.ToString(), StringComparison.OrdinalIgnoreCase))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        return false;
     }
 
     internal static bool IsConnectingOrResolvingClientSocketTo(string machineName)
@@ -1636,12 +1606,7 @@ internal static class Common
         MainForm?.UpdateMultipleModeIconAndMenu();
     }
 
-    private static bool DisableEasyMouseWhenForegroundWindowIsFullscreenSetting()
-    {
-        return Setting.Values.DisableEasyMouseWhenForegroundWindowIsFullscreen;
-    }
-
-    private static bool IsAppIgnoredByEasyMouseFullscreenCheck(IntPtr foregroundWindowHandle)
+    private static bool IsAppIgnoredByEasyMouseFullscreenCheck(IntPtr foregroundWindowHandle, InputSettings input)
     {
         if (NativeMethods.GetWindowThreadProcessId(foregroundWindowHandle, out var processId) == 0)
         {
@@ -1669,11 +1634,11 @@ internal static class Common
 
         var name = new string(nameBuffer, 0, (int)maxPath);
 
-        var excludedApps = Setting.Values.Input.ExcludedApps;
+        var excludedApps = input.ExcludedApps;
         return excludedApps.Contains(Path.GetFileNameWithoutExtension(name)) || excludedApps.Contains(Path.GetFileName(name));
     }
 
-    private static bool IsEasyMouseBlockedByFullscreenWindow()
+    private static bool IsEasyMouseBlockedByFullscreenWindow(InputSettings input)
     {
         var shellHandle = NativeMethods.GetShellWindow();
         var desktopHandle = NativeMethods.GetDesktopWindow();
@@ -1698,7 +1663,7 @@ internal static class Common
             case NativeMethods.USER_NOTIFICATION_STATE.BUSY:
             case NativeMethods.USER_NOTIFICATION_STATE.RUNNING_D3D_FULL_SCREEN:
             case NativeMethods.USER_NOTIFICATION_STATE.PRESENTATION_MODE:
-                return !IsAppIgnoredByEasyMouseFullscreenCheck(foregroundHandle);
+                return !IsAppIgnoredByEasyMouseFullscreenCheck(foregroundHandle, input);
 
             // No full screen app running.
             case NativeMethods.USER_NOTIFICATION_STATE.NOT_PRESENT:
@@ -1715,15 +1680,15 @@ internal static class Common
     /// Check if a machine switch triggered by EasyMouse would be allowed to proceed due to other settings.
     /// </summary>
     /// <returns>A boolean that tells us if the switch isn't blocked by any other settings</returns>
-    internal static bool IsEasyMouseSwitchAllowed()
+    internal static bool IsEasyMouseSwitchAllowed(InputSettings input)
     {
         // Never prevent a switch if we are not moving out of the host machine.
-        if (!DisableEasyMouseWhenForegroundWindowIsFullscreenSetting() || DesMachineID != MachineID)
+        if (!input.DisableEasyMouseWhenForegroundWindowIsFullscreen || DesMachineID != MachineID)
         {
             return true;
         }
 
         // Check if the switch is blocked by a full-screen window running in the foreground
-        return !IsEasyMouseBlockedByFullscreenWindow();
+        return !IsEasyMouseBlockedByFullscreenWindow(input);
     }
 }

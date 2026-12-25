@@ -31,7 +31,11 @@ internal sealed class AuthenticatedStream : Stream
     private readonly object sendLock = new();
     private readonly object receiveLock = new();
     private readonly byte[] sendBuffer = new byte[MaxRecord];
-    private readonly byte[] receiveBuffer = new byte[MaxRecord];
+    // A read can return several whole records and part of the next. Keep the
+    // encrypted suffix until a complete record can be authenticated in order.
+    private readonly byte[] receiveBuffer = new byte[32 * 1024];
+    private int bufferedStart;
+    private int bufferedEnd;
     private readonly byte[] plaintext = new byte[MaxPayload];
     private uint sendSequence;
     private uint receiveSequence;
@@ -89,6 +93,11 @@ internal sealed class AuthenticatedStream : Stream
             }
 
             return channel;
+        }
+        catch (Exception error) when (deadline.IsCancellationRequested && error is IOException or ObjectDisposedException or SocketException)
+        {
+            socket.Dispose();
+            throw new IOException("Connection setup timed out after 10 seconds.", error);
         }
         catch
         {
@@ -196,7 +205,15 @@ internal sealed class AuthenticatedStream : Stream
         return Read(buffer.AsSpan(offset, count));
     }
 
-    public override int Read(Span<byte> buffer)
+    public override int Read(Span<byte> buffer) => ReadCore(buffer, bufferedOnly: false);
+
+    // Used only by the single owning receive loop. A zero result also covers
+    // an incomplete record; only ordinary Read may refill from the transport.
+    internal int ReadBuffered(Span<byte> buffer) => ReadCore(buffer, bufferedOnly: true);
+
+    internal int BufferedBytes => bufferedEnd - bufferedStart + available;
+
+    private int ReadCore(Span<byte> buffer, bool bufferedOnly)
     {
         lock (receiveLock)
         {
@@ -208,13 +225,20 @@ internal sealed class AuthenticatedStream : Stream
 
             if (available == 0)
             {
-                available = ReadRecord();
-                offset = 0;
-                if (available == 0)
+                int size = ReadRecord(bufferedOnly);
+                if (size < 0)
+                {
+                    return 0;
+                }
+
+                if (size == 0)
                 {
                     readComplete = true;
                     return 0;
                 }
+
+                available = size;
+                offset = 0;
             }
 
             int count = Math.Min(available, buffer.Length);
@@ -260,22 +284,67 @@ internal sealed class AuthenticatedStream : Stream
         }
     }
 
-    private int ReadRecord()
+    private bool EnsureBuffered(int required, bool bufferedOnly)
+    {
+        if (bufferedEnd - bufferedStart >= required)
+        {
+            return true;
+        }
+
+        if (bufferedOnly)
+        {
+            return false;
+        }
+
+        if (bufferedStart != 0)
+        {
+            receiveBuffer.AsSpan(bufferedStart, bufferedEnd - bufferedStart).CopyTo(receiveBuffer);
+            bufferedEnd -= bufferedStart;
+            bufferedStart = 0;
+        }
+
+        while (bufferedEnd < required)
+        {
+            int read = transport.Read(receiveBuffer.AsSpan(bufferedEnd));
+            if (read == 0)
+            {
+                throw new EndOfStreamException("The transport ended before an authenticated record was complete.");
+            }
+
+            bufferedEnd += read;
+        }
+
+        return true;
+    }
+
+    private int ReadRecord(bool bufferedOnly = false)
     {
         try
         {
-            Span<byte> header = receiveBuffer.AsSpan(0, HeaderSize);
-            transport.ReadExactly(header);
-            int length = BinaryPrimitives.ReadUInt16BigEndian(header);
+            if (!EnsureBuffered(HeaderSize, bufferedOnly))
+            {
+                return -1;
+            }
+
+            int length = BinaryPrimitives.ReadUInt16BigEndian(receiveBuffer.AsSpan(bufferedStart));
             if (length > MaxPayload)
             {
                 throw new IOException("Unexpected record length.");
             }
 
-            transport.ReadExactly(receiveBuffer, HeaderSize, length + TagSize);
+            int size = HeaderSize + length + TagSize;
+            if (!EnsureBuffered(size, bufferedOnly))
+            {
+                return -1;
+            }
+
+            // EnsureBuffered may compact the buffer. Take slices only after it
+            // succeeds; a partial record must not advance the sequence.
+            ReadOnlySpan<byte> record = receiveBuffer.AsSpan(bufferedStart, size);
             Span<byte> nonce = stackalloc byte[12];
             NextNonce(nonce, ref receiveSequence);
-            reader.Decrypt(nonce, receiveBuffer.AsSpan(HeaderSize, length), receiveBuffer.AsSpan(HeaderSize + length, TagSize), plaintext.AsSpan(0, length), header);
+            reader.Decrypt(nonce, record.Slice(HeaderSize, length), record[^TagSize..], plaintext.AsSpan(0, length), record[..HeaderSize]);
+            bufferedStart += size;
             return length;
         }
         catch (AuthenticationTagMismatchException error)

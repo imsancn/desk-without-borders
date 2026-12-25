@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -109,9 +110,15 @@ namespace MouseWithoutBorders.Class
 
         internal OutboundInputDispatcher Sender { get; set; }
 
+        internal SocketQos Qos { get; set; }
+
         internal bool Available => Status == SocketStatus.Connected && !IsRetired && Sender is { IsStopped: false };
 
         internal ClipboardAssembler ClipboardFragments { get; } = new();
+
+        internal MatrixAssembler Matrix { get; } = new();
+
+        internal MessageFrameReader Frames { get; } = new();
 
         public IPAddress Address { get; set; }
 
@@ -151,18 +158,36 @@ namespace MouseWithoutBorders.Class
 
         public void Dispose()
         {
-            Retire();
             if (Interlocked.Exchange(ref disposed, 1) != 0)
             {
                 return;
             }
 
+            try
+            {
+                if (!IsRetired)
+                {
+                    Qos?.Detach();
+                }
+            }
+            finally
+            {
+                Retire();
+                Qos?.Dispose();
+            }
+
             // Only the owning routine releases streams, outside the global socket
             // lock. Retire has already aborted IO without waiting for initialization.
             Sender?.Stop();
-            Receiver.Disconnected(this);
-            ClipboardFragments.Reset();
-            Interlocked.Exchange(ref messageStream, null)?.Dispose();
+            try
+            {
+                Receiver.Disconnected(this);
+            }
+            finally
+            {
+                ClipboardFragments.Reset();
+                Interlocked.Exchange(ref messageStream, null)?.Dispose();
+            }
         }
 
         internal void Retire()
@@ -222,22 +247,35 @@ namespace MouseWithoutBorders.Class
             {
                 if (!next.Contains(lost) && !ConnectionLifetime.IsCancellationRequested)
                 {
-                    // Do not retry a partly written gesture on a second stream.
-                    long generation = Common.ControlGeneration;
-                    foreach (TcpSk replacement in next)
-                    {
-                        if (replacement.MachineId == lost.MachineId)
-                        {
-                            replacement.Peer.Interrupt(generation);
-                        }
-                    }
-
-                    Common.RequestControlRecovery(this, (ID)lost.MachineId, generation);
+                    Common.RequestControlRecovery(this, Common.ActiveControl, lost);
                 }
             }
 
             Volatile.Write(ref routes, next);
         }
+
+        internal void DisconnectMachine(string name)
+        {
+            TcpSk[] disabled;
+            lock (TcpSocketsLock)
+            {
+                disabled = TcpSockets.Where(t =>
+                    string.Equals(t.MachineName, name, StringComparison.OrdinalIgnoreCase)).ToArray();
+                foreach (var socket in disabled)
+                {
+                    socket.Status = SocketStatus.NA;
+                    TcpSockets.Remove(socket);
+                }
+
+                PublishRoutes();
+            }
+
+            foreach (var socket in disabled)
+            {
+                socket.Retire();
+            }
+        }
+
         internal static bool InvalidKeyFound;
         internal static bool InvalidKeyFoundOnClientSocket;
         internal static int ServerAuthFailureCount;
@@ -571,7 +609,7 @@ namespace MouseWithoutBorders.Class
             {
                 if (Setting.Values.LastX == Common.JUST_GOT_BACK_FROM_SCREEN_SAVER)
                 {
-                    MachineStuff.NewDesMachineID = Common.DesMachineID = Common.MachineID;
+                    MachineStuff.SwitchToMultipleMode(false, false);
                 }
                 else
                 {
@@ -682,6 +720,7 @@ namespace MouseWithoutBorders.Class
                 return;
             }
 
+            var session = Common.ActiveControl;
             lifetime.Cancel();
             Volatile.Write(ref routes, []);
             try
@@ -694,6 +733,19 @@ namespace MouseWithoutBorders.Class
 
                     // Common.Log("Saving IP: " + Setting.Values.DesMachineID.ToString(CultureInfo.CurrentCulture));
                     Setting.Values.DesMachineID = (uint)Common.DesMachineID;
+                }
+
+                // Closing may be triggered after Common.Sk was cleared. Guard
+                // the posted recovery by session identity, including on wakeup.
+                if (session.Destination != null && (Common.Sk == null || ReferenceEquals(Common.Sk, this)))
+                {
+                    Common.DoSomethingInTheInputCallbackThread(() =>
+                    {
+                        if (ReferenceEquals(Common.ActiveControl, session))
+                        {
+                            Event.ReturnToLocal();
+                        }
+                    }, blocking: false);
                 }
 
                 _ = Common.ExecuteAndTrace(
@@ -809,7 +861,7 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        private static void ProcessReceivedDataEx(byte[] buf)
+        internal static void ProcessReceivedDataEx(byte[] buf)
         {
             int magic;
             byte checksum = 0;
@@ -840,7 +892,9 @@ namespace MouseWithoutBorders.Class
         {
             try
             {
-                return ReadMessageFrame(tcp.MessageStream, out bytesReceived);
+                DATA packet = tcp.Frames.Read(tcp.MessageStream);
+                bytesReceived = Package.PACKAGE_SIZE;
+                return packet;
             }
             catch (EndOfStreamException)
             {
@@ -865,32 +919,9 @@ namespace MouseWithoutBorders.Class
         internal static DATA ReadMessageFrame(AuthenticatedStream stream, out int bytesReceived)
         {
             ArgumentNullException.ThrowIfNull(stream);
-            byte[] buffer = new byte[Package.PACKAGE_SIZE_EX];
-            bytesReceived = stream.ReadEx(buffer, 0, Package.PACKAGE_SIZE);
-            if (bytesReceived != Package.PACKAGE_SIZE)
-            {
-                throw new EndOfStreamException("The connection ended before a complete message header.");
-            }
-
-            ProcessReceivedDataEx(buffer);
-            var package = new DATA(buffer);
-            if (package.Type is 0 or PackageType.Invalid or PackageType.Error)
-            {
-                throw new InvalidDataException("The authenticated message frame is invalid.");
-            }
-
-            if (package.IsBigPackage)
-            {
-                bytesReceived = stream.ReadEx(buffer, Package.PACKAGE_SIZE, Package.PACKAGE_SIZE);
-                if (bytesReceived != Package.PACKAGE_SIZE)
-                {
-                    throw new EndOfStreamException("The connection ended before a complete extended message.");
-                }
-
-                package.Bytes = buffer;
-            }
-
-            return package;
+            DATA packet = new MessageFrameReader().Read(stream);
+            bytesReceived = Package.PACKAGE_SIZE;
+            return packet;
         }
 
         [DoesNotReturn]
@@ -903,8 +934,6 @@ namespace MouseWithoutBorders.Class
                 InitAndCleanup.ReopenSocketDueToReadError = false;
             }
 
-            // Both the outer loop and nested clipboard reads terminate here;
-            // neither caller can dispatch a partially received message.
             throw new ExpectedSocketException("The peer closed the connection before a complete message was received.");
         }
 
@@ -913,28 +942,28 @@ namespace MouseWithoutBorders.Class
             switch (type)
             {
                 case PackageType.Keyboard:
-                    Package.PackageSent.Keyboard++;
+                    Interlocked.Increment(ref Package.PackageSent.Keyboard);
                     break;
 
                 case PackageType.Mouse:
-                    Package.PackageSent.Mouse++;
+                    Interlocked.Increment(ref Package.PackageSent.Mouse);
                     break;
 
                 case PackageType.Heartbeat:
                 case PackageType.Heartbeat_ex:
-                    Package.PackageSent.Heartbeat++;
+                    Interlocked.Increment(ref Package.PackageSent.Heartbeat);
                     break;
 
                 case PackageType.Hello:
-                    Package.PackageSent.Hello++;
+                    Interlocked.Increment(ref Package.PackageSent.Hello);
                     break;
 
                 case PackageType.ByeBye:
-                    Package.PackageSent.ByeBye++;
+                    Interlocked.Increment(ref Package.PackageSent.ByeBye);
                     break;
 
                 case PackageType.Matrix:
-                    Package.PackageSent.Matrix++;
+                    Interlocked.Increment(ref Package.PackageSent.Matrix);
                     break;
 
                 default:
@@ -942,11 +971,11 @@ namespace MouseWithoutBorders.Class
                     switch (subtype)
                     {
                         case (byte)PackageType.ClipboardText:
-                            Package.PackageSent.ClipboardText++;
+                            Interlocked.Increment(ref Package.PackageSent.ClipboardText);
                             break;
 
                         case (byte)PackageType.ClipboardImage:
-                            Package.PackageSent.ClipboardImage++;
+                            Interlocked.Increment(ref Package.PackageSent.ClipboardImage);
                             break;
 
                         default:
@@ -962,7 +991,7 @@ namespace MouseWithoutBorders.Class
         {
             ConnectionLifetime.ThrowIfCancellationRequested();
             bool diagnostics = PerformanceDiagnostics.Enabled;
-            long start = diagnostics ? Stopwatch.GetTimestamp() : 0;
+            long start = Stopwatch.GetTimestamp();
             bool success = false;
             try
             {
@@ -975,9 +1004,16 @@ namespace MouseWithoutBorders.Class
             }
             finally
             {
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                if (Math.Max(queuedTicks, elapsed) >= Stopwatch.Frequency / 200)
+                {
+                    tcp.Peer.MarkDelay();
+                }
+
                 if (diagnostics)
                 {
-                    PerformanceDiagnostics.RecordTcpSend(tcp.MachineName, Stopwatch.GetTimestamp() - start, queuedTicks, success);
+                    PerformanceDiagnostics.RecordTcpSend(tcp.MachineName, elapsed, queuedTicks, success,
+                        (PackageType)frames[0] is PackageType.Mouse or PackageType.Keyboard);
                 }
             }
         }
@@ -1081,7 +1117,7 @@ namespace MouseWithoutBorders.Class
             return string.IsNullOrEmpty(name) ? stringIP : name;
         }
 
-        private static bool TryReadProtocolPrefix(Socket socket, byte[] prefix, int timeoutMs, CancellationToken lifetime)
+        internal static bool TryReadProtocolPrefix(Socket socket, byte[] prefix, int timeoutMs, CancellationToken lifetime)
         {
             if (socket == null || prefix == null || prefix.Length == 0)
             {
@@ -1161,7 +1197,7 @@ namespace MouseWithoutBorders.Class
 
             Thread t = new(ServerThread, "TCP Server Thread " + tcp.BackingSocket.LocalEndPoint.ToString() + " : " + machineName);
 
-            t.SetApartmentState(ApartmentState.STA);
+            // Clipboard OLE work is dispatched to the main UI thread.
             t.Start();
         }
 
@@ -1543,19 +1579,12 @@ namespace MouseWithoutBorders.Class
                     tcpClient = new TcpClient(AddressFamily.InterNetworkV6);
                     tcpClient.Client.DualMode = true;
 
-                    if (Common.IsConnectedByAClientSocketTo(machineName))
+                    TcpSk tcp = TryAddClientSocket(tcpClient.Client, machineName, ip);
+                    if (tcp == null)
                     {
-                        Logger.LogDebug(Logger.MaskName(machineName) + " is already connected by another client socket.");
+                        tcpClient.Dispose();
                         return;
                     }
-
-                    if (Common.IsConnectingByAClientSocketTo(machineName, ip))
-                    {
-                        Logger.LogDebug($"{Logger.MaskName(machineName)}:{Logger.MaskAddress(ip)} is already being connected by another client socket.");
-                        return;
-                    }
-
-                    TcpSk tcp = AddTcpSocket(true, tcpClient.Client, SocketStatus.Connecting, machineName, ip);
 
                     // Update the other server socket's machine name based on this corresponding client socket.
                     UpdateTcpSockets(tcp, SocketStatus.Connecting);
@@ -1651,7 +1680,6 @@ namespace MouseWithoutBorders.Class
 
             Thread t = new(NewTcpClient, "TCP Client Thread " + machineName + " " + ip.ToString());
 
-            t.SetApartmentState(ApartmentState.STA);
             t.Start();
         }
 
@@ -1673,7 +1701,6 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        private long lastRemoteMachineID;
         internal static readonly string[] Separator = new string[] { "\r\n" };
         internal static readonly char[] BlankSeparator = new char[] { ' ' };
 
@@ -1730,6 +1757,25 @@ namespace MouseWithoutBorders.Class
             }
         }
 
+        internal static void ConfigureMessageSocket(Socket socket)
+        {
+            socket.SendBufferSize = LatencyOptions.TuneSendBuffer ? 16 * 1024 : Package.PACKAGE_SIZE * 10000;
+            socket.ReceiveBufferSize = LatencyOptions.TuneBuffers ? 64 * 1024 : Package.PACKAGE_SIZE * 10000;
+            socket.NoDelay = true;
+            socket.SendTimeout = OutboundInputDispatcher.MaxQueueAgeMs;
+            try
+            {
+                socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+                socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 5);
+                socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 1);
+                socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 3);
+            }
+            catch (Exception e) when (e is SocketException or PlatformNotSupportedException)
+            {
+                Logger.LogDebug("TCP keepalive tuning unavailable: " + e.Message);
+            }
+        }
+
         private void MainTCPRoutine(TcpSk tcp, string machineName, bool isClient)
         {
             try
@@ -1769,13 +1815,22 @@ namespace MouseWithoutBorders.Class
                 return;
             }
 
+            string endpoints = string.Empty;
+            long started = Stopwatch.GetTimestamp();
             try
             {
                 using var setup = ConnectionLifetime.Register(static state => ((TcpSk)state).Retire(), currentTcp);
-                currentSocket.SendBufferSize = Package.PACKAGE_SIZE * 10000;
-                currentSocket.ReceiveBufferSize = Package.PACKAGE_SIZE * 10000;
-                currentSocket.NoDelay = true; // This is very interesting to know:(
-                currentSocket.SendTimeout = 500;
+                if (currentTcp.IsRetired)
+                {
+                    return;
+                }
+
+                currentTcp.Status = SocketStatus.Handshaking;
+                string local = Logger.MaskEndpoint(currentSocket.LocalEndPoint as IPEndPoint);
+                string remote = Logger.MaskEndpoint(currentSocket.RemoteEndPoint as IPEndPoint);
+                endpoints = $"{local} -> {remote}";
+                Logger.Log($"Message handshake started: {endpoints}, client={isClient}");
+                ConfigureMessageSocket(currentSocket);
                 DATA peer = OpenMessageConnection(currentTcp, Common.MachineName, Common.MachineID);
                 if (ConnectionLifetime.IsCancellationRequested || currentTcp.IsRetired)
                 {
@@ -1797,12 +1852,6 @@ namespace MouseWithoutBorders.Class
 
                 Logger.LogDebug($"MainTCPRoutine: Remote machineName/IP = {Logger.MaskName(remoteMachine)}/{Logger.MaskAddress(strIP)}");
 
-                if (isClient && Common.IsConnectedByAClientSocketTo(remoteMachine))
-                {
-                    UpdateTcpSockets(currentTcp, SocketStatus.ForceClosed);
-                    return;
-                }
-
                 if (remoteMachine.Equals(Common.MachineName, StringComparison.OrdinalIgnoreCase))
                 {
                     UpdateTcpSockets(currentTcp, SocketStatus.NA);
@@ -1821,6 +1870,7 @@ namespace MouseWithoutBorders.Class
 
                 ResetClientDiagnostics();
                 currentTcp.MachineId = (uint)remoteID;
+                currentTcp.Qos = SocketQos.TryAttach(currentSocket);
                 currentTcp.Sender = new OutboundInputDispatcher(
                     (frames, queuedTicks) => SendQueued(currentTcp, frames, queuedTicks),
                     error => SenderFailed(currentTcp, error),
@@ -1830,7 +1880,7 @@ namespace MouseWithoutBorders.Class
                 {
                     return;
                 }
-                Logger.LogDebug($"Authenticated peer identified: {Logger.MaskName(remoteMachine)}:{Logger.MaskAddress(strIP)}, client={isClient}");
+                Logger.Log($"Authenticated peer identified: {Logger.MaskName(remoteMachine)}, {endpoints}, client={isClient}, elapsed={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}ms");
 
                 if (Math.Abs(Common.GetTick() - Common.LastReconnectByHotKeyTime) < 5000)
                 {
@@ -1845,12 +1895,8 @@ namespace MouseWithoutBorders.Class
                 Common.SendHeartBeat(initial: true);
                 if (MachineStuff.MachinePool.TryFindMachineByName(remoteMachine, out MachineInf machineInfo))
                 {
-                    if (machineInfo.Name.Equals(MachineStuff.DesMachineName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        MachineStuff.NewDesMachineID = Common.DesMachineID = remoteID;
-                    }
-
                     _ = MachineStuff.MachinePool.TryUpdateMachineID(remoteMachine, remoteID, true);
+                    MachineStuff.RefreshDestination(machineInfo.Name, remoteID);
                     MachineStuff.UpdateMachinePoolStringSetting();
                 }
                 else if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
@@ -1898,10 +1944,17 @@ namespace MouseWithoutBorders.Class
                 Logger.Log(e);
                 return;
             }
+            catch (Exception e) when (ConnectionLifetime.IsCancellationRequested && e is IOException or ObjectDisposedException or SocketException)
+            {
+                UpdateTcpSockets(currentTcp, SocketStatus.ForceClosed);
+                Logger.Log($"Message setup canceled: {endpoints}");
+                return;
+            }
             catch (SocketException e)
             {
                 UpdateTcpSockets(currentTcp, SocketStatus.Error);
                 FlagReopenSocketIfNeeded(new ExpectedSocketException(e));
+                Logger.Log($"Message setup failed: {endpoints}, elapsed={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}ms, {e.SocketErrorCode}");
                 Logger.Log(e);
                 return;
             }
@@ -1909,7 +1962,7 @@ namespace MouseWithoutBorders.Class
             {
                 UpdateTcpSockets(currentTcp, SocketStatus.ForceClosed);
                 currentSocket.Close();
-                Logger.Log($"{nameof(MainTCPRoutine)}: The socket could have been closed/disposed by other threads: {e.Message}");
+                Logger.Log($"Message setup socket disposed: {endpoints}, elapsed={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}ms, {e.Message}");
                 return;
             }
             catch (Exception e)
@@ -1917,47 +1970,54 @@ namespace MouseWithoutBorders.Class
                 UpdateTcpSockets(currentTcp, SocketStatus.ForceClosed);
                 FlagReopenSocketIfNeeded(e);
                 currentSocket.Close();
+                Logger.Log($"Message setup failed: {endpoints}, elapsed={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}ms, {e.Message}");
                 Logger.Log(e);
                 return;
             }
 
-            while (true)
+            if (LatencyOptions.PrioritizeInput)
+            {
+                Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
+            }
+
+            while (currentTcp.Available && !ConnectionLifetime.IsCancellationRequested)
             {
                 try
                 {
-                    DATA package = TcpReceiveData(currentTcp, out int receivedCount);
+                    DATA package = TcpReceiveData(currentTcp, out _);
+                    AuthenticatedStream stream = currentTcp.MessageStream;
                     if (PerformanceDiagnostics.Enabled)
                     {
                         try
                         {
-                            PerformanceDiagnostics.RecordRxSample(remoteMachine, currentSocket.Available);
+                            PerformanceDiagnostics.RecordRxSample(remoteMachine,
+                                currentSocket.Available + stream.BufferedBytes + currentTcp.Frames.BufferedBytes);
                         }
-                        catch
+                        catch (Exception error) when (error is SocketException or ObjectDisposedException)
                         {
                             // Socket may be closing concurrently.
                         }
                     }
 
-                    if (currentTcp.IsRetired || ConnectionLifetime.IsCancellationRequested)
+                    int count = 0;
+                    long start = Stopwatch.GetTimestamp();
+                    do
                     {
-                        break;
-                    }
+                        if (!currentTcp.Available || ConnectionLifetime.IsCancellationRequested)
+                        {
+                            break;
+                        }
 
-                    if (receivedCount != Package.PACKAGE_SIZE ||
-                        package.Type is PackageType.Error or PackageType.Invalid or PackageType.Handshake or PackageType.HandshakeAck)
-                    {
-                        throw new InvalidDataException("Unexpected data on an identified authenticated connection.");
-                    }
+                        if (package.Type is PackageType.Error or PackageType.Invalid or PackageType.Handshake or PackageType.HandshakeAck)
+                        {
+                            throw new InvalidDataException("Unexpected data on an identified authenticated connection.");
+                        }
 
-                    // Control frames can repurpose Src; keep connection lifetime
-                    // bound to the peer's authenticated initial identification.
-                    if (lastRemoteMachineID != (long)remoteID)
-                    {
-                        _ = Interlocked.Exchange(ref lastRemoteMachineID, (long)remoteID);
-                        Logger.LogDebug($"MainTCPRoutine: Remote machine = {Logger.MaskAddress(strIP)}/{lastRemoteMachineID}");
+                        Receiver.ProcessPackage(package, currentTcp, this);
                     }
-
-                    Receiver.ProcessPackage(package, currentTcp);
+                    while (++count < MessageFrameReader.BatchLimit &&
+                        Stopwatch.GetElapsedTime(start).TotalMilliseconds < 2 &&
+                        currentTcp.Frames.TryReadBufferedMessage(stream, out package));
                 }
                 catch (Exception e)
                 {
@@ -2027,19 +2087,14 @@ namespace MouseWithoutBorders.Class
                 {
                     try
                     {
-                        new Task(() =>
+                        if (!BulkTransfer.TryStart(nameof(SendOrReceiveClipboardData), ConnectionLifetime, () =>
                         {
                             using Socket accepted = s;
-
-                            // SuppressFlow fixes an issue on service mode, where the helper process can't get enough permissions to be started again.
-                            // More details can be found on: https://github.com/microsoft/PowerToys/pull/36892
-                            using var asyncFlowControl = ExecutionContext.SuppressFlow();
-
-                            System.Threading.Thread thread = Thread.CurrentThread;
-                            thread.Name = $"{nameof(SendOrReceiveClipboardData)}.{thread.ManagedThreadId}";
-                            Thread.UpdateThreads(thread);
                             SendOrReceiveClipboardData(accepted);
-                        }).Start();
+                        }))
+                        {
+                            s.Dispose();
+                        }
                     }
                     catch (Exception e)
                     {
@@ -2054,6 +2109,7 @@ namespace MouseWithoutBorders.Class
         private void SendOrReceiveClipboardData(Socket s)
         {
             var lifetime = ConnectionLifetime;
+            long version = Clipboard.Revision;
             using var registration = lifetime.Register(static state => ((Socket)state).Dispose(), s);
             try
             {
@@ -2082,11 +2138,11 @@ namespace MouseWithoutBorders.Class
 
                 if (clientPushData)
                 {
-                    Clipboard.ReceiveAndProcessClipboardData(remoteEndPoint, stream, $"{postAction}", lifetime);
+                    Clipboard.ReceiveAndProcessClipboardData(remoteEndPoint, stream, $"{postAction}", lifetime, version);
                 }
                 else
                 {
-                    SendClipboardData(stream);
+                    SendClipboardData(stream, remoteEndPoint);
                 }
             }
             catch (Exception e) when (Clipboard.IsConnectionCancellation(e, lifetime))
@@ -2099,8 +2155,10 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        internal void SendClipboardData(AuthenticatedStream ecStream)
+        internal void SendClipboardData(AuthenticatedStream ecStream, string remoteMachine)
         {
+            var peer = FindRoute(MachineStuff.IdFromName(remoteMachine))?.Peer;
+            var pacer = new TransferPacer(peer, ConnectionLifetime);
             if (Common.RunWithNoAdminRight && Setting.Values.OneWayClipboardMode)
             {
                 return;
@@ -2205,7 +2263,7 @@ namespace MouseWithoutBorders.Class
 
                         ecStream.Write(header, 0, header.Length);
 
-                        SendClipboardFilePayload(ecStream, leasedFileStream, fileName, ConnectionLifetime);
+                        SendClipboardFilePayload(ecStream, leasedFileStream, fileName, ConnectionLifetime, pacer);
                     }
                     catch (IOException e)
                     {
@@ -2229,47 +2287,15 @@ namespace MouseWithoutBorders.Class
                     }
                 }
             }
-            else if (!Clipboard.IsClipboardDataImage && Clipboard.LastClipboardData != null)
+            else if (Clipboard.LastContent is { Bytes.Length: > 0 } content)
             {
-                try
-                {
-                    byte[] data = Clipboard.LastClipboardData;
-
-                    headerString = $"{data.Length}*{"text"}";
-                    Common.GetBytesU(headerString).CopyTo(header, 0);
-
-                    if (data != null)
-                    {
-                        ecStream.Write(header, 0, header.Length);
-                        SendClipboardMemoryPayload(ecStream, data, ConnectionLifetime);
-                    }
-                }
-                catch (IOException e)
-                {
-                    string log = $"{nameof(SendClipboardData)}: Exception accessing the socket: {e.InnerException?.GetType()}/{e.Message}. (This is expected when the remote machine closes the connection during desktop switch or reconnection.)";
-                    Logger.Log(log);
-                }
-                catch (SocketException e)
-                {
-                    string log = $"{nameof(SendClipboardData)}: {e.GetType()}/{e.Message}. This is expected when the connection is closed by the remote host.";
-                    Logger.Log(log);
-                }
-                catch (ObjectDisposedException e)
-                {
-                    string log = $"{nameof(SendClipboardData)}: {e.GetType()}/{e.Message}. This is expected when the socket is disposed by a machine switch for ex..";
-                    Logger.Log(log);
-                }
-            }
-            else if (Clipboard.LastClipboardData != null && Clipboard.LastClipboardData.Length > 0)
-            {
-                byte[] data = Clipboard.LastClipboardData;
-
-                headerString = $"{data.Length}*{"image"}";
+                byte[] data = content.Bytes;
+                headerString = $"{data.Length}*{(content.IsImage ? "image" : "text")}";
                 Common.GetBytesU(headerString).CopyTo(header, 0);
                 try
                 {
                     ecStream.Write(header, 0, header.Length);
-                    SendClipboardMemoryPayload(ecStream, data, ConnectionLifetime);
+                    SendClipboardMemoryPayload(ecStream, data, ConnectionLifetime, pacer);
                 }
                 catch (IOException e)
                 {
@@ -2293,25 +2319,27 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        internal static void SendClipboardFilePayload(AuthenticatedStream ecStream, Stream leasedFileStream, string fileName, CancellationToken lifetime = default)
+        internal static void SendClipboardFilePayload(AuthenticatedStream ecStream, Stream leasedFileStream, string fileName, CancellationToken lifetime = default, TransferPacer pacer = null)
         {
             // A diagnostic-only header must not authenticate as a successful empty file.
             bool sent = leasedFileStream != null
-                ? SendFileEx(ecStream, leasedFileStream, lifetime)
-                : !string.IsNullOrEmpty(fileName) && SendFile(ecStream, fileName, lifetime);
+                ? SendFileEx(ecStream, leasedFileStream, lifetime, pacer)
+                : !string.IsNullOrEmpty(fileName) && SendFile(ecStream, fileName, lifetime, pacer);
             if (sent)
             {
+                lifetime.ThrowIfCancellationRequested();
                 ecStream.CompleteWriting();
                 Logger.LogDebug("Clipboard file write completed.");
             }
         }
 
-        private static bool SendFileEx(AuthenticatedStream ecStream, string fileName, CancellationToken lifetime)
+        private static bool SendFileEx(AuthenticatedStream ecStream, string fileName, CancellationToken lifetime, TransferPacer pacer)
         {
             try
             {
-                using FileStream fileStream = File.OpenRead(fileName);
-                return SendFileEx(ecStream, fileStream, lifetime);
+                using FileStream fileStream = new(fileName, FileMode.Open, FileAccess.Read,
+                    FileShare.Read, Common.NETWORK_STREAM_BUF_SIZE, FileOptions.SequentialScan);
+                return SendFileEx(ecStream, fileStream, lifetime, pacer);
             }
             catch (Exception e)
             {
@@ -2319,11 +2347,11 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        private static bool SendFileEx(AuthenticatedStream ecStream, Stream fileStream, CancellationToken lifetime)
+        private static bool SendFileEx(AuthenticatedStream ecStream, Stream fileStream, CancellationToken lifetime, TransferPacer pacer)
         {
             try
             {
-                WriteClipboardPayload(ecStream, fileStream);
+                WriteClipboardPayload(ecStream, fileStream, lifetime, pacer);
                 return true;
             }
             catch (Exception e) when (Clipboard.IsConnectionCancellation(e, lifetime))
@@ -2353,7 +2381,7 @@ namespace MouseWithoutBorders.Class
             return false;
         }
 
-        private static bool SendFile(AuthenticatedStream ecStream, string fileName, CancellationToken lifetime)
+        private static bool SendFile(AuthenticatedStream ecStream, string fileName, CancellationToken lifetime, TransferPacer pacer)
         {
             bool r = false;
 
@@ -2361,32 +2389,57 @@ namespace MouseWithoutBorders.Class
             {
                 if (fileName.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\" + Common.BinaryName + @"\ScreenCaptures\", StringComparison.CurrentCultureIgnoreCase))
                 {
-                    r = SendFileEx(ecStream, fileName, lifetime);
+                    r = SendFileEx(ecStream, fileName, lifetime, pacer);
                 }
             }
             else
             {
-                _ = Launch.ImpersonateLoggedOnUserAndDoSomething(() => { r = SendFileEx(ecStream, fileName, lifetime); });
+                _ = Launch.ImpersonateLoggedOnUserAndDoSomething(() => { r = SendFileEx(ecStream, fileName, lifetime, pacer); });
             }
 
             return r;
         }
 
-        private static void WriteClipboardPayload(AuthenticatedStream destination, Stream source)
+        internal static void WriteClipboardPayload(AuthenticatedStream destination, Stream source, CancellationToken lifetime, TransferPacer pacer)
         {
-            byte[] buffer = new byte[Common.NETWORK_STREAM_BUF_SIZE];
-            int read;
-            while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(Common.NETWORK_STREAM_BUF_SIZE);
+            try
             {
-                destination.Write(buffer, 0, read);
+                while (true)
+                {
+                    lifetime.ThrowIfCancellationRequested();
+                    int read = source.Read(buffer, 0, Common.NETWORK_STREAM_BUF_SIZE);
+                    if (read == 0)
+                    {
+                        return;
+                    }
+
+                    pacer?.BeforeWrite(read);
+                    lifetime.ThrowIfCancellationRequested();
+                    destination.Write(buffer.AsSpan(0, read));
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
             }
         }
 
-        internal static void SendClipboardMemoryPayload(AuthenticatedStream ecStream, byte[] data, CancellationToken lifetime = default)
+        internal static void SendClipboardMemoryPayload(AuthenticatedStream ecStream, byte[] data, CancellationToken lifetime = default, TransferPacer pacer = null)
         {
             try
             {
-                ecStream.Write(data);
+                ReadOnlySpan<byte> remaining = data;
+                while (!remaining.IsEmpty)
+                {
+                    int count = Math.Min(Common.NETWORK_STREAM_BUF_SIZE, remaining.Length);
+                    pacer?.BeforeWrite(count);
+                    lifetime.ThrowIfCancellationRequested();
+                    ecStream.Write(remaining[..count]);
+                    remaining = remaining[count..];
+                }
+
+                lifetime.ThrowIfCancellationRequested();
             }
             catch (Exception e) when (Clipboard.IsConnectionCancellation(e, lifetime))
             {
@@ -2429,20 +2482,26 @@ namespace MouseWithoutBorders.Class
             return tcp;
         }
 
-        private TcpSk AddTcpSocket(bool isClient, Socket s, SocketStatus status, string machineName, IPAddress ip)
+        private TcpSk TryAddClientSocket(Socket s, string machineName, IPAddress ip)
         {
             Common.CloseAnUnusedSocket();
-            TcpSk tcp = new(isClient, s, status, machineName, ip);
-
             lock (TcpSocketsLock)
             {
+                if (ConnectionLifetime.IsCancellationRequested || TcpSockets.Any(t =>
+                    t.IsClient && !t.IsRetired && t.MachineName.Equals(machineName, StringComparison.OrdinalIgnoreCase) &&
+                    (t.Status == SocketStatus.Connected ||
+                     (t.Status is SocketStatus.Connecting or SocketStatus.Handshaking && ip.Equals(t.Address)))))
+                {
+                    return null;
+                }
+
+                TcpSk tcp = new(true, s, SocketStatus.Connecting, machineName, ip);
 #if ENABLE_LEGACY_DOS_PROTECTION
                 PreventDoS(TcpSockets);
 #endif
                 TcpSockets.Add(tcp);
+                return tcp;
             }
-
-            return tcp;
         }
 
         private void UpdateTcpSockets(TcpSk tcp, SocketStatus status)
@@ -2473,10 +2532,13 @@ namespace MouseWithoutBorders.Class
                     {
                         if (status == SocketStatus.Connected && tcp.IsClient)
                         {
-                            List<TcpSk> tobeRemovedSockets = TcpSockets;
-
                             if (tcp.MachineId == Setting.Values.MachineId)
                             {
+                                foreach (TcpSk item in TcpSockets)
+                                {
+                                    item.Status = SocketStatus.ForceClosed;
+                                }
+
                                 tcp = null;
                                 Setting.Values.MachineId = Encryption.Ran.Next();
                                 InitAndCleanup.UpdateMachineTimeAndID();
@@ -2484,16 +2546,13 @@ namespace MouseWithoutBorders.Class
 
                                 Logger.TelemetryLogTrace("MachineID conflict.", SeverityLevel.Information);
                             }
-                            else
+                            else if (Common.IsConnectedByAClientSocketTo(tcp.MachineName, this))
                             {
-                                // Keep the first connected one.
-                                tobeRemovedSockets = TcpSockets.Where(item => item.IsClient && !ReferenceEquals(item, tcp) && item.MachineName.Equals(tcp.MachineName, StringComparison.OrdinalIgnoreCase)).ToList();
-                            }
-
-                            foreach (TcpSk t in tobeRemovedSockets)
-                            {
-                                t.Status = SocketStatus.ForceClosed;
-                                Logger.LogDebug($"Closing duplicated socket {Logger.MaskName(t.MachineName)}: {Logger.MaskAddress(t.Address)}");
+                                // Let other addresses finish their handshake. Only the first
+                                // authenticated client may publish a route for this machine.
+                                Logger.Log($"Closing duplicated socket {Logger.MaskName(tcp.MachineName)}: {Logger.MaskAddress(tcp.Address)}");
+                                status = SocketStatus.ForceClosed;
+                                tcp.Status = status;
                             }
                         }
 

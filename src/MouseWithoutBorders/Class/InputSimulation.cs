@@ -43,16 +43,26 @@ namespace MouseWithoutBorders.Class
         {
         }
 
-        private static uint CallSendInputFallback(NativeMethods.INPUT input, NativeMethods.INPUT64 input64)
+        // Local-only identifier for our own SendInput events. No wire changes.
+        internal const int InjectionMarker = 0x44574201;
+        private static readonly System.Threading.Lock WinRtMoveLock = new();
+        private static readonly int InputSize = Environment.Is64BitProcess ? Marshal.SizeOf<INPUT64>() : Marshal.SizeOf<INPUT>();
+
+        // The native union is aligned to 8 bytes in a 64-bit process. Pass
+        // one struct by address instead of allocating an array per event.
+        internal static INPUT64 ToNative64(INPUT input)
         {
-            if (Common.Is64bitOS)
+            var native = new INPUT64 { type = input.type };
+            if (input.type == 1)
             {
-                NativeMethods.INPUT64[] inputs = { input64 };
-                return NativeMethods.SendInput64(1, inputs, Marshal.SizeOf(input64));
+                native.ki = input.ki;
+            }
+            else
+            {
+                native.mi = input.mi;
             }
 
-            NativeMethods.INPUT[] inputs32 = { input };
-            return NativeMethods.SendInput(1, inputs32, Marshal.SizeOf(input));
+            return native;
         }
 
         internal static bool IsProcessElevated(uint pid, out string processName)
@@ -201,87 +211,58 @@ namespace MouseWithoutBorders.Class
             return injectedInput;
         }
 
-        private static uint SendInputEx(NativeMethods.INPUT input)
+        internal static void MarkInjected(ref INPUT input)
         {
-            Common.PaintCount = 0;
-
-            uint rv = 0;
-            if (Common.Is64bitOS)
+            if (input.type == 1)
             {
-                NativeMethods.INPUT64 input64 = default;
-                input64.type = input.type;
-
-                // Keyboard
-                if (input.type == 1)
-                {
-                    input64.ki.wVk = input.ki.wVk;
-                    input64.ki.wScan = input.ki.wScan;
-                    input64.ki.dwFlags = input.ki.dwFlags;
-                    input64.ki.time = input.ki.time;
-                    input64.ki.dwExtraInfo = input.ki.dwExtraInfo;
-                }
-
-                // Mouse
-                else
-                {
-                    input64.mi.dx = input.mi.dx;
-                    input64.mi.dy = input.mi.dy;
-                    input64.mi.dwFlags = input.mi.dwFlags;
-                    input64.mi.mouseData = input.mi.mouseData;
-                    input64.mi.time = input.mi.time;
-                    input64.mi.dwExtraInfo = input.mi.dwExtraInfo;
-                }
-
-                if (input.type == 0 && (input.mi.dwFlags & (int)NativeMethods.MOUSEEVENTF.MOVE) != 0 && NativeMethods.InjectMouseInputAvailable && Injector != null)
-                {
-                    try
-                    {
-                        Injector.InjectMouseInput(new[] { MouseInputToInjectedInputMouseInfo(input64.mi) });
-                    }
-                    catch (Exception ex)
-                    {
-                        if (System.Threading.Interlocked.Exchange(ref injectorFailureLogged, 1) == 0)
-                        {
-                            Logger.Log($"InjectMouseInput failed; falling back to SendInput: {ex.Message}");
-                        }
-
-                        NativeMethods.InjectMouseInputAvailable = false;
-                        rv = CallSendInputFallback(input, input64);
-                    }
-                }
-                else
-                {
-                    NativeMethods.INPUT64[] inputs = { input64 };
-                    rv = NativeMethods.SendInput64(1, inputs, Marshal.SizeOf(input64));
-                }
+                input.ki.dwExtraInfo = InjectionMarker;
             }
             else
             {
-                if (input.type == 0 && (input.mi.dwFlags & (int)NativeMethods.MOUSEEVENTF.MOVE) != 0 && NativeMethods.InjectMouseInputAvailable && Injector != null)
+                input.mi.dwExtraInfo = InjectionMarker;
+            }
+        }
+
+        private static uint Inject(INPUT input)
+        {
+            Common.PaintCount = 0;
+            // WinRT has no dwExtraInfo. Only this optional move path needs
+            // serialization. A hook callback must never wait for an injector
+            // that can itself be waiting for the hook thread to run.
+            if (input.type == 0 && (input.mi.dwFlags & (int)MOUSEEVENTF.MOVE) != 0 &&
+                NativeMethods.InjectMouseInputAvailable && Injector != null &&
+                Environment.CurrentManagedThreadId != Common.InputCallbackThreadID)
+            {
+                lock (WinRtMoveLock)
                 {
                     try
                     {
-                        Injector.InjectMouseInput(new[] { MouseInputToInjectedInputMouseInfo(input.mi) });
+                        var motion = MouseInputToInjectedInputMouseInfo(input.mi);
+                        InputHook.ExpectWinRtMove();
+                        Injector.InjectMouseInput(new[] { motion });
+                        return 1;
                     }
                     catch (Exception ex)
                     {
+                        InputHook.CancelWinRtMove();
                         if (System.Threading.Interlocked.Exchange(ref injectorFailureLogged, 1) == 0)
                         {
-                            Logger.Log($"InjectMouseInput failed; falling back to SendInput: {ex.Message}");
+                            Logger.Log($"InjectMouseInput failed, falling back to SendInput. {ex.Message}");
                         }
 
                         NativeMethods.InjectMouseInputAvailable = false;
-                        rv = CallSendInputFallback(input, default);
                     }
-                }
-                else
-                {
-                    NativeMethods.INPUT[] inputs = { input };
-                    rv = NativeMethods.SendInput(1, inputs, Marshal.SizeOf(input));
                 }
             }
 
-            return rv;
+            MarkInjected(ref input);
+            if (Environment.Is64BitProcess)
+            {
+                var native = ToNative64(input);
+                return NativeMethods.SendInput64(1, in native, InputSize);
+            }
+
+            return NativeMethods.SendInput(1, in input, InputSize);
         }
 
         internal static bool SendKey(KEYBDDATA kd)
@@ -307,7 +288,6 @@ namespace MouseWithoutBorders.Class
 
             if (!eatKey)
             {
-                InputHook.RealData = false;
 #if !USING_keybd_event
                 // #if USING_SendInput
                 NativeMethods.INPUT structInput;
@@ -317,38 +297,39 @@ namespace MouseWithoutBorders.Class
                 structInput.ki.time = 0;
                 structInput.ki.wVk = (short)kd.wVk;
                 structInput.ki.dwFlags = (int)dwFlags;
-                structInput.ki.dwExtraInfo = NativeMethods.GetMessageExtraInfo();
-
-                Common.DoSomethingInTheInputSimulationThread(() =>
-                {
-                    sent = SendInputEx(structInput) != 0;
-                });
-
+                sent = Inject(structInput) != 0;
 #else
-                keybd_event((byte)kd.wVk, (byte)scanCode, (UInt32)dwFlags, 0);
+                keybd_event((byte)kd.wVk, (byte)scanCode, (UInt32)dwFlags, InjectionMarker);
                 sent = true;
 #endif
-                InputHook.RealData = true;
             }
 
             return sent;
         }
 
+        // The wire coordinates cover the virtual desktop. The injector uses
+        // primary-screen units. Keep the existing rounding, including negative
+        // monitor origins, but promote before multiplying a wide desktop.
+        internal static int ScaleCoordinate(int value, int origin, int end, int primarySize)
+        {
+            long size = Math.Max(1, primarySize);
+            long extent = ((long)end - origin) * 65535 / size;
+            return (int)(((long)value * extent / 65535) + ((long)origin * 65535 / size));
+        }
+
+        private static INPUT DesktopInput(int x, int y)
+        {
+            MyRectangle bounds = MachineStuff.DesktopBounds;
+            INPUT input = default;
+            input.mi.dx = ScaleCoordinate(x, bounds.Left, bounds.Right, Common.ScreenWidth);
+            input.mi.dy = ScaleCoordinate(y, bounds.Top, bounds.Bottom, Common.ScreenHeight);
+            return input;
+        }
+
         // Md.X, Md.Y is from 0 to 65535
         internal static uint SendMouse(MOUSEDATA md)
         {
-            uint rv = 0;
-            NativeMethods.INPUT mouse_input = default;
-
-            long w65535 = (MachineStuff.DesktopBounds.Right - MachineStuff.DesktopBounds.Left) * 65535 / Common.ScreenWidth;
-            long h65535 = (MachineStuff.DesktopBounds.Bottom - MachineStuff.DesktopBounds.Top) * 65535 / Common.ScreenHeight;
-            long l65535 = MachineStuff.DesktopBounds.Left * 65535 / Common.ScreenWidth;
-            long t65535 = MachineStuff.DesktopBounds.Top * 65535 / Common.ScreenHeight;
-            mouse_input.type = 0;
-            long dx = (md.X * w65535 / 65535) + l65535;
-            long dy = (md.Y * h65535 / 65535) + t65535;
-            mouse_input.mi.dx = (int)dx;
-            mouse_input.mi.dy = (int)dy;
+            INPUT mouse_input = DesktopInput(md.X, md.Y);
             mouse_input.mi.mouseData = md.WheelDelta;
 
             if (md.dwFlags != WM.WM_MOUSEMOVE)
@@ -396,11 +377,7 @@ namespace MouseWithoutBorders.Class
                     break;
             }
 
-            Common.DoSomethingInTheInputSimulationThread(() =>
-            {
-                InputHook.RealData = false;
-                rv = SendInputEx(mouse_input);
-            });
+            uint rv = Inject(mouse_input);
 
             if (md.dwFlags is WM.WM_LBUTTONDOWN or WM.WM_RBUTTONDOWN or WM.WM_MBUTTONDOWN)
             {
@@ -417,27 +394,12 @@ namespace MouseWithoutBorders.Class
 
         internal static void MoveMouseEx(int x, int y)
         {
-            NativeMethods.INPUT mouse_input = default;
-
-            long w65535 = (MachineStuff.DesktopBounds.Right - MachineStuff.DesktopBounds.Left) * 65535 / Common.ScreenWidth;
-            long h65535 = (MachineStuff.DesktopBounds.Bottom - MachineStuff.DesktopBounds.Top) * 65535 / Common.ScreenHeight;
-            long l65535 = MachineStuff.DesktopBounds.Left * 65535 / Common.ScreenWidth;
-            long t65535 = MachineStuff.DesktopBounds.Top * 65535 / Common.ScreenHeight;
-            mouse_input.type = 0;
-            long dx = (x * w65535 / 65535) + l65535;
-            long dy = (y * h65535 / 65535) + t65535;
-            mouse_input.mi.dx = (int)dx;
-            mouse_input.mi.dy = (int)dy;
-
+            INPUT mouse_input = DesktopInput(x, y);
             Logger.LogDebug($"InputSimulation.MoveMouseEx: x = {x}, y = {y}.");
 
             mouse_input.mi.dwFlags |= (int)(NativeMethods.MOUSEEVENTF.MOVE | NativeMethods.MOUSEEVENTF.ABSOLUTE);
 
-            Common.DoSomethingInTheInputSimulationThread(() =>
-            {
-                InputHook.RealData = false;
-                SendInputEx(mouse_input);
-            });
+            _ = Inject(mouse_input);
         }
 
         // x, y is in pixel
@@ -446,20 +408,13 @@ namespace MouseWithoutBorders.Class
             // Common.Log("Mouse move: " + x.ToString(CultureInfo.CurrentCulture) + "," + y.ToString(CultureInfo.CurrentCulture));
             NativeMethods.INPUT mouse_input = default;
             mouse_input.type = 0;
-            mouse_input.mi.dx = x * 65535 / Common.ScreenWidth;
-            mouse_input.mi.dy = y * 65535 / Common.ScreenHeight;
+            mouse_input.mi.dx = (int)((long)x * 65535 / Math.Max(1, Common.ScreenWidth));
+            mouse_input.mi.dy = (int)((long)y * 65535 / Math.Max(1, Common.ScreenHeight));
             mouse_input.mi.mouseData = 0;
             mouse_input.mi.dwFlags = (int)(NativeMethods.MOUSEEVENTF.MOVE | NativeMethods.MOUSEEVENTF.ABSOLUTE);
 
             Logger.LogDebug($"InputSimulation.MoveMouse: x = {x}, y = {y}.");
-
-            Common.DoSomethingInTheInputSimulationThread(() =>
-            {
-                InputHook.RealData = false;
-                SendInputEx(mouse_input);
-
-                // NativeMethods.SetCursorPos(x, y);
-            });
+            _ = Inject(mouse_input);
         }
 
         // dx, dy is in pixel, relative
@@ -472,70 +427,29 @@ namespace MouseWithoutBorders.Class
             mouse_input.mi.mouseData = 0;
             mouse_input.mi.dwFlags = (int)NativeMethods.MOUSEEVENTF.MOVE;
 
-            Logger.LogDebug($"InputSimulation.MoveMouseRelative: x = {dx}, y = {dy}.");
-
-            Common.DoSomethingInTheInputSimulationThread(() =>
-            {
-                InputHook.RealData = false;
-                SendInputEx(mouse_input);
-
-                // NativeMethods.SetCursorPos(x, y);
-            });
+            _ = Inject(mouse_input);
         }
 
         internal static void MouseUp()
         {
-            Common.DoSomethingInTheInputSimulationThread(() =>
-            {
-                NativeMethods.INPUT input = default;
-                input.type = 0;
-                input.mi.dx = 0;
-                input.mi.dy = 0;
-                input.mi.mouseData = 0;
-                input.mi.dwFlags = (int)NativeMethods.MOUSEEVENTF.LEFTUP;
-
-                InputHook.SkipMouseUpCount++;
-                _ = SendInputEx(input);
-                Logger.LogDebug("MouseUp() called");
-            });
+            NativeMethods.INPUT input = default;
+            input.mi.dwFlags = (int)NativeMethods.MOUSEEVENTF.LEFTUP;
+            _ = Inject(input);
+            Logger.LogDebug("MouseUp() called");
         }
 
         internal static void MouseClickDotForm(int x, int y)
         {
-            _ = Task.Factory.StartNew(
-                () =>
+            _ = Task.Run(() =>
             {
+                MoveMouse(x, y);
                 NativeMethods.INPUT input = default;
-                input.type = 0;
-                input.mi.dx = 0;
-                input.mi.dy = 0;
-                input.mi.mouseData = 0;
-
-                InputHook.SkipMouseUpDown = true;
-
-                try
-                {
-                    MoveMouse(x, y);
-
-                    InputHook.RealData = false;
-                    input.mi.dwFlags = (int)NativeMethods.MOUSEEVENTF.LEFTDOWN;
-                    _ = SendInputEx(input);
-
-                    InputHook.RealData = false;
-                    input.mi.dwFlags = (int)NativeMethods.MOUSEEVENTF.LEFTUP;
-                    _ = SendInputEx(input);
-
-                    Logger.LogDebug("MouseClick() called");
-                    Thread.Sleep(200);
-                }
-                finally
-                {
-                    InputHook.SkipMouseUpDown = false;
-                }
-            },
-                System.Threading.CancellationToken.None,
-                TaskCreationOptions.None,
-                TaskScheduler.Default);
+                input.mi.dwFlags = (int)NativeMethods.MOUSEEVENTF.LEFTDOWN;
+                _ = Inject(input);
+                input.mi.dwFlags = (int)NativeMethods.MOUSEEVENTF.LEFTUP;
+                _ = Inject(input);
+                Logger.LogDebug("MouseClick() called");
+            });
         }
 
         private static bool winDown;

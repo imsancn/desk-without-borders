@@ -3270,11 +3270,11 @@ namespace MouseWithoutBorders
             _debugChart.SetHistory(snap.History);
 
             _lblDebugSysStrip.Text = Loc.F(
-                "输入: {0}  ·  钩子峰 {1:F2}ms  ·  锁峰 {2:F2}ms  ·  内存 {3:F1} MB  ·  GC {4}/{5}/{6}  ·  错误 {7}",
-                "Input: {0}  ·  Hook peak {1:F2}ms  ·  Lock peak {2:F2}ms  ·  Mem {3:F1} MB  ·  GC {4}/{5}/{6}  ·  Err {7}",
+                "输入: {0}  ·  钩子峰 {1:F2}ms  ·  排队峰值 {2:F2}ms  ·  内存 {3:F1} MB  ·  GC {4}/{5}/{6}  ·  错误 {7}",
+                "Input: {0}  ·  Hook peak {1:F2}ms  ·  Queue peak {2:F2}ms  ·  Mem {3:F1} MB  ·  GC {4}/{5}/{6}  ·  Err {7}",
                 snap.UsingHookFallback ? Loc.T("钩子回退", "Hook Fallback") : "Raw Input",
                 snap.HookMaxMs,
-                snap.SendLockWaitMaxMs,
+                snap.SendQueueWaitMaxMs,
                 snap.WorkingSetMb,
                 snap.GcGen0,
                 snap.GcGen1,
@@ -4019,8 +4019,8 @@ namespace MouseWithoutBorders
                     }
                 }
 
-                MachineStuff.MachineMatrix = st;
-                Setting.Values.MatrixOneRow = matrixOneRow = _segMatrixLayout.SelectedIndex == 0;
+                matrixOneRow = _segMatrixLayout.SelectedIndex == 0;
+                MachineStuff.SetMachineMatrix(st, matrixOneRow);
             }
             finally
             {
@@ -4486,22 +4486,9 @@ namespace MouseWithoutBorders
                 return;
             }
 
-            SocketStuff sk = Common.Sk;
-            if (!m.MachineEnabled && sk != null)
+            if (!m.MachineEnabled)
             {
-                lock (sk.TcpSocketsLock)
-                {
-                    if (sk.TcpSockets != null)
-                    {
-                        foreach (TcpSk t in sk.TcpSockets)
-                        {
-                            if (t.MachineName != null && t.MachineName.Equals(m.MachineName.Trim(), StringComparison.OrdinalIgnoreCase))
-                            {
-                                t.Status = SocketStatus.NA;
-                            }
-                        }
-                    }
-                }
+                Common.Sk?.DisconnectMachine(m.MachineName.Trim());
             }
         }
 

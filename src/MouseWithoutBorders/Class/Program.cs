@@ -228,7 +228,7 @@ namespace MouseWithoutBorders.Class
                 try
                 {
                     Common.CurrentProcess = Process.GetCurrentProcess();
-                    Common.CurrentProcess.PriorityClass = ProcessPriorityClass.RealTime;
+                    Common.CurrentProcess.PriorityClass = ProcessPriorityClass.Normal;
                 }
                 catch (Exception e)
                 {
@@ -660,7 +660,7 @@ namespace MouseWithoutBorders.Class
         {
             Thread inputCallback = new(new ThreadStart(InputCallbackThread), "InputCallback Thread");
             inputCallback.SetApartmentState(ApartmentState.STA);
-            inputCallback.Priority = ThreadPriority.Highest;
+            inputCallback.Priority = LatencyOptions.PrioritizeInput ? ThreadPriority.Highest : ThreadPriority.Normal;
             inputCallback.Start();
         }
 

@@ -93,36 +93,32 @@ internal static class Helper
                     break;
                 }
 
-                if (MachineStuff.NewDesMachineID != Common.MachineID && MachineStuff.NewDesMachineID != ID.ALL)
+                MouseLocation location = MachineStuff.TakeLocation();
+                if (location == null || location.Generation != Common.ControlGeneration || location.Target != Common.DesMachineID)
                 {
-                    Helper.MainFormDotEx(true);
-                    Common.HideMouseCursor(false);
+                    continue;
+                }
+
+                if (location.Target != Common.MachineID)
+                {
+                    MainFormDotEx(true);
+                    if (location.Generation == Common.ControlGeneration)
+                    {
+                        Common.HideMouseCursor(false);
+                    }
                 }
                 else
                 {
-                    if (MachineStuff.SwitchLocation.Count > 0)
+                    if (location.Pixels)
                     {
-                        MachineStuff.SwitchLocation.Count--;
-
-                        // When we want to move mouse by pixels, we add 300k to x and y (search for XY_BY_PIXEL for other related code).
-                        Logger.LogDebug($"+++++ Moving mouse to {MachineStuff.SwitchLocation.X}, {MachineStuff.SwitchLocation.Y}");
-
-                        // MaxXY = 65535 so 100k is safe.
-                        if (MachineStuff.SwitchLocation.X > Event.XY_BY_PIXEL - 100000 || MachineStuff.SwitchLocation.Y > Event.XY_BY_PIXEL - 100000)
-                        {
-                            InputSimulation.MoveMouse(MachineStuff.SwitchLocation.X - Event.XY_BY_PIXEL, MachineStuff.SwitchLocation.Y - Event.XY_BY_PIXEL);
-                        }
-                        else
-                        {
-                            InputSimulation.MoveMouseEx(MachineStuff.SwitchLocation.X, MachineStuff.SwitchLocation.Y);
-                        }
-
-                        Helper.MainFormDot();
+                        InputSimulation.MoveMouse(location.Position.X, location.Position.Y);
                     }
-                }
+                    else
+                    {
+                        InputSimulation.MoveMouseEx(location.Position.X, location.Position.Y);
+                    }
 
-                if (MachineStuff.NewDesMachineID == Common.MachineID)
-                {
+                    MainFormDot();
                     InitAndCleanup.ReleaseAllKeys();
                 }
             }
@@ -136,8 +132,12 @@ internal static class Helper
         Logger.LogDebug("^^^Helper Thread exiting...^^^");
     }
 
+    private static int dotGeneration;
+    private static readonly LatestUiUpdate<int> HideDot = new(ApplyMainFormDot);
+
     internal static void MainFormDotEx(bool bCheckTS)
     {
+        System.Threading.Interlocked.Increment(ref dotGeneration);
         Logger.LogDebug("***** MainFormDotEx:");
 
         if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
@@ -153,7 +153,7 @@ internal static class Helper
             if (Setting.Values.HideMouse)
             {
                 LastDotPosition = cursorPos;
-                _ = Helper.SendMessageToHelper(0x407, new IntPtr(cursorPos.X), new IntPtr(cursorPos.Y), true);
+                _ = Helper.SendMessageToHelper(0x407, new IntPtr(cursorPos.X), new IntPtr(cursorPos.Y), false);
             }
             else
             {
@@ -200,24 +200,25 @@ internal static class Helper
 
     internal static void MainFormDot()
     {
-        Common.DoSomethingInUIThread(
-            () =>
-            {
-                LastDotPosition = new Point(int.MinValue, int.MinValue);
-                _ = Helper.SendMessageToHelper(0x408, IntPtr.Zero, IntPtr.Zero, false);
-
-                Point hiddenPos = Common.GetHiddenCursorPosition();
-                Common.MainForm.Left = hiddenPos.X - 1;
-                Common.MainForm.Top = hiddenPos.Y;
-                Common.MainForm.Width = 1;
-                Common.MainForm.Height = 1;
-                Common.MainForm.Opacity = 0.15;
-                Common.MainForm.Hide();
-                Common.MainFormVisible = false;
-            },
-            true);
-
+        HideDot.Post(Common.MainForm, System.Threading.Volatile.Read(ref dotGeneration));
         CustomCursor.ShowFakeMouseCursor(int.MinValue, int.MinValue);
+    }
+
+    private static void ApplyMainFormDot(int generation)
+    {
+        var form = Common.MainForm;
+        if (form == null || generation != System.Threading.Volatile.Read(ref dotGeneration))
+        {
+            return;
+        }
+
+        LastDotPosition = new Point(int.MinValue, int.MinValue);
+        _ = SendMessageToHelper(0x408, IntPtr.Zero, IntPtr.Zero, false);
+        Point hiddenPos = Common.GetHiddenCursorPosition();
+        form.SetBounds(hiddenPos.X - 1, hiddenPos.Y, 1, 1);
+        form.Opacity = 0.15;
+        form.Hide();
+        Common.MainFormVisible = false;
     }
 
     internal static void ToggleIcon()

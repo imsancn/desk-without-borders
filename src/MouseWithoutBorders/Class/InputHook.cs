@@ -16,6 +16,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 
 using Microsoft.PowerToys.Settings.UI.Library;
@@ -45,23 +46,23 @@ namespace MouseWithoutBorders.Class
 
         // http://msdn.microsoft.com/en-us/library/ms644970(VS.85).aspx
         [StructLayout(LayoutKind.Sequential)]
-        private struct MouseLLHookStruct
+        internal struct MouseLLHookStruct
         {
             internal NativeMethods.POINT Pt;
             internal int MouseData;
             internal int Flags;
             internal int Time;
-            internal int DwExtraInfo;
+            internal IntPtr DwExtraInfo;
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct KeyboardHookStruct
+        internal struct KeyboardHookStruct
         {
             internal int VkCode;
             internal int ScanCode;
             internal int Flags;
             internal int Time;
-            internal int DwExtraInfo;
+            internal IntPtr DwExtraInfo;
         }
 
         internal event MouseEvHandler MouseEvent;
@@ -75,8 +76,6 @@ namespace MouseWithoutBorders.Class
         private static NativeMethods.HookProc mouseHookProcedure;
         private static NativeMethods.HookProc keyboardHookProcedure;
 
-        private static MouseLLHookStruct mouseHookStruct;
-        private static KeyboardHookStruct keyboardHookStruct;
         private static MOUSEDATA hookCallbackMouseData;
         private static KEYBDDATA hookCallbackKeybdData;
 
@@ -84,11 +83,29 @@ namespace MouseWithoutBorders.Class
         private static bool altDown;
         private static bool shiftDown;
 
-        internal static bool RealData { get; set; } = true;
+        // SendInput carries our marker in the event itself. WinRT moves
+        // expose no marker, so match only an injected motion for a short
+        // window. A real click, key or mouse move cannot consume it.
+        private static long winRtMoveUntil;
 
-        internal static int SkipMouseUpCount { get; set; }
+        internal static void ExpectWinRtMove() => Volatile.Write(ref winRtMoveUntil, Environment.TickCount64 + 100);
 
-        internal static bool SkipMouseUpDown { get; set; }
+        internal static void CancelWinRtMove() => Volatile.Write(ref winRtMoveUntil, 0);
+
+        internal static bool IsOwnMouseInput(in MouseLLHookStruct mouse, int message)
+        {
+            const int Injected = 1; // LLMHF_INJECTED
+            if ((mouse.Flags & Injected) == 0)
+            {
+                return false;
+            }
+
+            return mouse.DwExtraInfo == InputSimulation.InjectionMarker ||
+                (message == WM.WM_MOUSEMOVE && Interlocked.Exchange(ref winRtMoveUntil, 0) > Environment.TickCount64);
+        }
+
+        internal static bool IsOwnKeyInput(in KeyboardHookStruct key) =>
+            (key.Flags & (int)WM.LLKHF.INJECTED) != 0 && key.DwExtraInfo == InputSimulation.InjectionMarker;
 
         internal static bool CtrlDown { get; private set; }
 
@@ -207,28 +224,11 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        private bool ConsumeSwitchLocationIfNeeded()
+        internal void SetRemoteLocation(MouseLocation location)
         {
-            if (MachineStuff.SwitchLocation.Count > 0 && MachineStuff.NewDesMachineID != Common.MachineID && MachineStuff.NewDesMachineID != ID.ALL)
-            {
-                MachineStuff.SwitchLocation.Count--;
-
-                if (MachineStuff.SwitchLocation.X > Event.XY_BY_PIXEL - 100000 || MachineStuff.SwitchLocation.Y > Event.XY_BY_PIXEL - 100000)
-                {
-                    hookCallbackMouseData.X = MachineStuff.SwitchLocation.X - Event.XY_BY_PIXEL;
-                    hookCallbackMouseData.Y = MachineStuff.SwitchLocation.Y - Event.XY_BY_PIXEL;
-                }
-                else
-                {
-                    hookCallbackMouseData.X = (MachineStuff.SwitchLocation.X * Common.ScreenWidth / 65535) + MachineStuff.PrimaryScreenBounds.Left;
-                    hookCallbackMouseData.Y = (MachineStuff.SwitchLocation.Y * Common.ScreenHeight / 65535) + MachineStuff.PrimaryScreenBounds.Top;
-                }
-
-                Common.HideMouseCursor(false);
-                return true;
-            }
-
-            return false;
+            var point = location.ToPixels(MachineStuff.PrimaryScreenBounds);
+            hookCallbackMouseData.X = point.X;
+            hookCallbackMouseData.Y = point.Y;
         }
 
         private void DispatchRemoteMouseMove(int dx, int dy)
@@ -254,9 +254,6 @@ namespace MouseWithoutBorders.Class
                 hookCallbackMouseData.Y = MachineStuff.PrimaryScreenBounds.Bottom + 1;
             }
 
-            dx += dx < 0 ? -Event.MOVE_MOUSE_RELATIVE : Event.MOVE_MOUSE_RELATIVE;
-            dy += dy < 0 ? -Event.MOVE_MOUSE_RELATIVE : Event.MOVE_MOUSE_RELATIVE;
-
             hookCallbackMouseData.dwFlags = WM.WM_MOUSEMOVE;
             hookCallbackMouseData.WheelDelta = 0;
 
@@ -272,7 +269,7 @@ namespace MouseWithoutBorders.Class
             pendingHookMoves = 0;
             usingHookDeltaFallback = false;
 
-            if (!RealData || MouseEvent == null || MachineStuff.NewDesMachineID == Common.MachineID || MachineStuff.NewDesMachineID == ID.ALL)
+            if (MouseEvent == null || MachineStuff.NewDesMachineID == Common.MachineID || MachineStuff.NewDesMachineID == ID.ALL)
             {
                 return;
             }
@@ -284,18 +281,117 @@ namespace MouseWithoutBorders.Class
                 Event.InputEventCount++;
                 Event.RealInputEventCount++;
 
-                if (ConsumeSwitchLocationIfNeeded())
+                DispatchRemoteMouseMove(dx, dy);
+            }
+            finally
+            {
+                if (trackPerf)
                 {
-                    hookCallbackMouseData.dwFlags = WM.WM_MOUSEMOVE;
-                    hookCallbackMouseData.WheelDelta = 0;
-                    MouseEvent(hookCallbackMouseData, 0, 0);
-                    DragDrop.DragDropStep01(WM.WM_MOUSEMOVE);
-                    DragDrop.DragDropStep09(WM.WM_MOUSEMOVE);
+                    PerformanceDiagnostics.RecordRawCallback(System.Diagnostics.Stopwatch.GetTimestamp() - perfStart);
                 }
-                else
+            }
+        }
+
+        private int MouseHookProc(int nCode, int wParam, IntPtr lParam)
+        {
+            bool trackPerf = PerformanceDiagnostics.Enabled;
+            long perfStart = trackPerf ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            int rv = 1, dx = 0, dy = 0;
+            bool local = false;
+            Event.InputEventCount++;
+
+            try
+            {
+                if (nCode < 0)
                 {
-                    DispatchRemoteMouseMove(dx, dy);
+                    return NativeMethods.CallNextHookEx(hMouseHook, nCode, wParam, lParam);
                 }
+
+                var mouseHookStruct = LParamToMouseLLHookStruct(lParam);
+                if (IsOwnMouseInput(mouseHookStruct, wParam))
+                {
+                    return NativeMethods.CallNextHookEx(hMouseHook, nCode, wParam, lParam);
+                }
+
+                Event.RealInputEventCount++;
+
+                if (MachineStuff.NewDesMachineID == Common.MachineID || MachineStuff.NewDesMachineID == ID.ALL)
+                {
+                    local = true;
+                    pendingHookMoves = 0;
+                    usingHookDeltaFallback = false;
+                    if (Common.MainFormVisible && !DragDrop.IsDropping)
+                    {
+                        Helper.MainFormDot();
+                    }
+                }
+
+                if (MouseEvent != null)
+                {
+                    hookCallbackMouseData.dwFlags = wParam;
+
+                    // Use WheelDelta to store XBUTTON1/XBUTTON2 data.
+                    hookCallbackMouseData.WheelDelta = (short)((mouseHookStruct.MouseData >> 16) & 0xffff);
+
+                    if (local)
+                    {
+                        hookCallbackMouseData.X = mouseHookStruct.Pt.x;
+                        hookCallbackMouseData.Y = mouseHookStruct.Pt.y;
+
+                        CustomCursor.ShowFakeMouseCursor(int.MinValue, int.MinValue);
+
+                        MouseEvent(hookCallbackMouseData, dx, dy);
+                        DragDrop.DragDropStep01(wParam);
+                        DragDrop.DragDropStep09(wParam);
+                    }
+                    else if (wParam == WM.WM_MOUSEMOVE)
+                    {
+                        if (RawInputRegistered && !usingHookDeltaFallback)
+                        {
+                            pendingHookMoves++;
+                            if (pendingHookMoves >= 5)
+                            {
+                                usingHookDeltaFallback = true;
+                                Common.ParkMouseCursorForHookFallback();
+                            }
+
+                            DragDrop.DragDropStep01(wParam);
+                            DragDrop.DragDropStep09(wParam);
+                        }
+                        else
+                        {
+                            if (!usingHookDeltaFallback)
+                            {
+                                usingHookDeltaFallback = true;
+                                Common.ParkMouseCursorForHookFallback();
+                                DragDrop.DragDropStep01(wParam);
+                                DragDrop.DragDropStep09(wParam);
+                            }
+                            else
+                            {
+                                dx = mouseHookStruct.Pt.x - Common.LastPos.X;
+                                dy = mouseHookStruct.Pt.y - Common.LastPos.Y;
+                                DispatchRemoteMouseMove(dx, dy);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        MouseEvent(hookCallbackMouseData, 0, 0);
+                        DragDrop.DragDropStep01(wParam);
+                        DragDrop.DragDropStep09(wParam);
+                    }
+                }
+
+                if (local)
+                {
+                    rv = NativeMethods.CallNextHookEx(hMouseHook, nCode, wParam, lParam);
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Log(e);
+                rv = NativeMethods.CallNextHookEx(hMouseHook, nCode, wParam, lParam);
             }
             finally
             {
@@ -304,132 +400,6 @@ namespace MouseWithoutBorders.Class
                     PerformanceDiagnostics.RecordHookCallback(System.Diagnostics.Stopwatch.GetTimestamp() - perfStart);
                 }
             }
-        }
-
-        private int MouseHookProc(int nCode, int wParam, IntPtr lParam)
-        {
-            int rv = 1, dx = 0, dy = 0;
-            bool local = false;
-            Event.InputEventCount++;
-
-            try
-            {
-                if (!RealData)
-                {
-                    RealData = true;
-
-                    // Common.Log("MouseHookProc: Not real data!");
-                    // return rv;
-                    rv = NativeMethods.CallNextHookEx(hMouseHook, nCode, wParam, lParam);
-                }
-                else
-                {
-                    Event.RealInputEventCount++;
-
-                    if (MachineStuff.NewDesMachineID == Common.MachineID || MachineStuff.NewDesMachineID == ID.ALL)
-                    {
-                        local = true;
-                        pendingHookMoves = 0;
-                        usingHookDeltaFallback = false;
-                        if (Common.MainFormVisible && !DragDrop.IsDropping)
-                        {
-                            Helper.MainFormDot();
-                        }
-                    }
-
-                    if (nCode >= 0 && MouseEvent != null)
-                    {
-                        if (wParam == WM.WM_LBUTTONUP && SkipMouseUpCount > 0)
-                        {
-                            Logger.LogDebug($"{nameof(SkipMouseUpCount)}: {SkipMouseUpCount}.");
-                            SkipMouseUpCount--;
-                            rv = NativeMethods.CallNextHookEx(hMouseHook, nCode, wParam, lParam);
-                            return rv;
-                        }
-
-                        if ((wParam == WM.WM_LBUTTONUP || wParam == WM.WM_LBUTTONDOWN) && SkipMouseUpDown)
-                        {
-                            rv = NativeMethods.CallNextHookEx(hMouseHook, nCode, wParam, lParam);
-                            return rv;
-                        }
-
-                        mouseHookStruct = LParamToMouseLLHookStruct(lParam);
-                        hookCallbackMouseData.dwFlags = wParam;
-
-                        // Use WheelDelta to store XBUTTON1/XBUTTON2 data.
-                        hookCallbackMouseData.WheelDelta = (short)((mouseHookStruct.MouseData >> 16) & 0xffff);
-
-                        if (local)
-                        {
-                            hookCallbackMouseData.X = mouseHookStruct.Pt.x;
-                            hookCallbackMouseData.Y = mouseHookStruct.Pt.y;
-
-                            if (Setting.Values.DrawMouse && Common.MouseCursorForm != null)
-                            {
-                                CustomCursor.ShowFakeMouseCursor(int.MinValue, int.MinValue);
-                            }
-
-                            MouseEvent(hookCallbackMouseData, dx, dy);
-                            DragDrop.DragDropStep01(wParam);
-                            DragDrop.DragDropStep09(wParam);
-                        }
-                        else if (wParam == WM.WM_MOUSEMOVE)
-                        {
-                            if (ConsumeSwitchLocationIfNeeded())
-                            {
-                                MouseEvent(hookCallbackMouseData, 0, 0);
-                                DragDrop.DragDropStep01(wParam);
-                                DragDrop.DragDropStep09(wParam);
-                            }
-                            else if (RawInputRegistered && !usingHookDeltaFallback)
-                            {
-                                pendingHookMoves++;
-                                if (pendingHookMoves >= 5)
-                                {
-                                    usingHookDeltaFallback = true;
-                                    Common.ParkMouseCursorForHookFallback();
-                                }
-
-                                DragDrop.DragDropStep01(wParam);
-                                DragDrop.DragDropStep09(wParam);
-                            }
-                            else
-                            {
-                                if (!usingHookDeltaFallback)
-                                {
-                                    usingHookDeltaFallback = true;
-                                    Common.ParkMouseCursorForHookFallback();
-                                    DragDrop.DragDropStep01(wParam);
-                                    DragDrop.DragDropStep09(wParam);
-                                }
-                                else
-                                {
-                                    dx = mouseHookStruct.Pt.x - Common.LastPos.X;
-                                    dy = mouseHookStruct.Pt.y - Common.LastPos.Y;
-                                    DispatchRemoteMouseMove(dx, dy);
-                                }
-                            }
-                        }
-                        else
-                        {
-                            _ = ConsumeSwitchLocationIfNeeded();
-                            MouseEvent(hookCallbackMouseData, 0, 0);
-                            DragDrop.DragDropStep01(wParam);
-                            DragDrop.DragDropStep09(wParam);
-                        }
-                    }
-
-                    if (local)
-                    {
-                        rv = NativeMethods.CallNextHookEx(hMouseHook, nCode, wParam, lParam);
-                    }
-                }
-            }
-            catch (Exception e)
-            {
-                Logger.Log(e);
-                rv = NativeMethods.CallNextHookEx(hMouseHook, nCode, wParam, lParam);
-            }
 
             return rv;
         }
@@ -437,18 +407,22 @@ namespace MouseWithoutBorders.Class
         private int KeyboardHookProc(int nCode, int wParam, IntPtr lParam)
         {
             Event.InputEventCount++;
-            if (!RealData)
+            if (nCode < 0)
+            {
+                return NativeMethods.CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
+            }
+
+            var keyboardHookStruct = LParamToKeyboardHookStruct(lParam);
+            if (IsOwnKeyInput(keyboardHookStruct))
             {
                 return NativeMethods.CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
             }
 
             Event.RealInputEventCount++;
-
-            keyboardHookStruct = LParamToKeyboardHookStruct(lParam);
             hookCallbackKeybdData.dwFlags = keyboardHookStruct.Flags;
             hookCallbackKeybdData.wVk = (short)keyboardHookStruct.VkCode;
 
-            if (nCode >= 0 && KeyboardEvent != null)
+            if (KeyboardEvent != null)
             {
                 if (!ProcessKeyEx(keyboardHookStruct.VkCode, keyboardHookStruct.Flags, hookCallbackKeybdData))
                 {
@@ -661,7 +635,15 @@ namespace MouseWithoutBorders.Class
 
                         MachineStuff.SwitchToMultipleMode(false, true);
 
-                        _ = NativeMethods.LockWorkStation();
+                        // The target set was captured at enqueue time. Give the
+                        // remote key-ups a bounded chance to leave before the
+                        // desktop switch closes the sockets, off the hook.
+                        var sent = Common.FlushMessageWritersAsync();
+                        _ = System.Threading.Tasks.Task.Run(() =>
+                        {
+                            sent.Wait(250);
+                            _ = NativeMethods.LockWorkStation();
+                        });
                     }
                     else
                     {
@@ -693,7 +675,7 @@ namespace MouseWithoutBorders.Class
                         for (int i = 1; i < 10; i++)
                         {
                             Application.DoEvents();
-                            Thread.Sleep(20);
+                            Core.Thread.Sleep(20);
                         }
 
                         Common.MainForm.Quit(false, false);
@@ -711,7 +693,7 @@ namespace MouseWithoutBorders.Class
                      vkCode == input.HotKeySwitchMachine + 2 ||
                      vkCode == input.HotKeySwitchMachine + 3)
                 {
-                    if (Switch2(vkCode - input.HotKeySwitchMachine))
+                    if (Switch2(vkCode - input.HotKeySwitchMachine, input))
                     {
                         return false;
                     }
@@ -721,19 +703,14 @@ namespace MouseWithoutBorders.Class
             return true;
         }
 
-        private static bool Switch2(int index)
+        private static bool Switch2(int index, InputSettings input)
         {
-            if (MachineStuff.MachineMatrix != null && MachineStuff.MachineMatrix.Length > index)
+            if (index >= 0 && index < input.Matrix.Length)
             {
-                string mcName = MachineStuff.MachineMatrix[index].Trim();
+                string mcName = input.Matrix[index];
                 if (!string.IsNullOrEmpty(mcName))
                 {
-                    // Common.DoSomethingInUIThread(delegate()
-                    {
-                        InitAndCleanup.ReleaseAllKeys();
-                    }
-
-                    // );
+                    InitAndCleanup.ReleaseAllKeys();
                     MachineStuff.SwitchToMachine(mcName);
 
                     if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
@@ -743,7 +720,7 @@ namespace MouseWithoutBorders.Class
                                 "已通过快捷键 Ctrl+Alt+{1}{2} 将控制权切换到 {0}",
                                 "Switched control to {0} via Ctrl+Alt+{1}{2}",
                                 mcName,
-                                Setting.Values.HotKeySwitchMachine == (int)VK.F1 ? "F" : string.Empty,
+                                input.HotKeySwitchMachine == (int)VK.F1 ? "F" : string.Empty,
                                 index + 1),
                             3000);
                     }

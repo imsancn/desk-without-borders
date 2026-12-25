@@ -31,20 +31,17 @@ internal static class MachineStuff
     internal const byte MAX_MACHINE = 4;
     private const byte MAX_SOCKET = MAX_MACHINE * 2;
     internal const long HEARTBEAT_TIMEOUT = 1500000; // 30 Mins
-    private const int SKIP_PIXELS = 1;
-    private const int JUMP_PIXELS = 2;
 
 #pragma warning disable SA1307 // Accessible fields should begin with upper-case letter
-    internal static ID desMachineID;
+    internal static ID desMachineID => Common.DesMachineID;
 #pragma warning restore SA1307
 #pragma warning disable SA1306 // Field should begin with a lower-case letter
     internal static string DesMachineName = string.Empty;
 #pragma warning restore SA1306
 #pragma warning disable SA1307 // Accessible fields should begin with upper-case letter
-    internal static ID newDesMachineID;
-    internal static ID newDesMachineIdEx;
+    internal static volatile ID newDesMachineID;
     internal static ID dropMachineID;
-    internal static long lastJump = Common.GetTick();
+    internal static long lastJump = Environment.TickCount64;
     internal static MyRectangle desktopBounds = new();
     internal static MyRectangle primaryScreenBounds = new();
 #pragma warning restore SA1307
@@ -62,7 +59,15 @@ internal static class MachineStuff
     internal static MyRectangle PrimaryScreenBounds => MachineStuff.primaryScreenBounds;
 
 #pragma warning disable SA1306 // Field should begin with a lower-case letter
-    internal static MouseLocation SwitchLocation = new();
+    private static MouseLocation pendingLocation;
+
+    internal static void PublishLocation(MouseLocation location)
+    {
+        Interlocked.Exchange(ref pendingLocation, location);
+        Common.EvSwitch.Set();
+    }
+
+    internal static MouseLocation TakeLocation() => Interlocked.Exchange(ref pendingLocation, null);
 #pragma warning restore SA1306
 
     internal static ID NewDesMachineID
@@ -73,604 +78,63 @@ internal static class MachineStuff
 
     internal static MyRectangle DesktopBounds => MachineStuff.desktopBounds;
 
-#if OLD_VERSION
-    static bool MoveToMyNeighbourIfNeeded(int x, int y)
+    internal static Point MoveToMyNeighbourIfNeeded(
+        int x, int y, ID current, InputSettings input, out ID next, bool remoteRequest = false)
     {
-        if (Math.Abs(x) > 10) LastX = x;
-        if (Math.Abs(y) > 10) LastY = y;
-        if (GetTick() - lastJump < 500 || desMachineID == IP.ALL) return false;
-        if (desMachineID == machineID)
-        {
-            if (x < desktopBounds.Left + skipPixels) return MoveLeft(x, y, x - desktopBounds.Left, 0);
-        }
-        else
-        {
-            if (x < primaryScreenBounds.Left + skipPixels)
-            {
-                if (MoveLeft(x, y, x - primaryScreenBounds.Left, 0))
-                {
-                    return true;
-                }
-                else
-                {
-                    if (desktopBounds.Left < primaryScreenBounds.Left)
-                    {
-                        RequestedX_Ex = primaryScreenBounds.Left;
-                        RequestedY_Ex = y;
-                        return true;
-                    }
-                }
-            }
-        }
-
-        if (desMachineID == machineID)
-        {
-            if (x > desktopBounds.Right - skipPixels) return MoveRight(x, y, x - desktopBounds.Right, 0);
-        }
-        else
-        {
-            if (x > primaryScreenBounds.Right - skipPixels)
-            {
-                if (MoveRight(x, y, x - primaryScreenBounds.Right, 0))
-                {
-                    return true;
-                }
-                else
-                {
-                    if (desktopBounds.Right > primaryScreenBounds.Right)
-                    {
-                        RequestedX_Ex = primaryScreenBounds.Right;
-                        RequestedY_Ex = y;
-                        return true;
-                    }
-                }
-            }
-        }
-
-        if (desMachineID == machineID)
-        {
-            if (y < desktopBounds.Top + skipPixels) return MoveUp(x, y, 0, y - desktopBounds.Top);
-        }
-        else
-        {
-            if (y < primaryScreenBounds.Top + skipPixels)
-            {
-                if (MoveUp(x, y, 0, y - primaryScreenBounds.Top))
-                {
-                    return true;
-                }
-                else
-                {
-                    if (desktopBounds.Top < primaryScreenBounds.Top)
-                    {
-                        RequestedX_Ex = x;
-                        RequestedY_Ex = primaryScreenBounds.Top;
-                        return true;
-                    }
-                }
-            }
-        }
-
-        if (desMachineID == machineID)
-        {
-            if (y > desktopBounds.Bottom - skipPixels) return MoveDown(x, y, 0, y - desktopBounds.Bottom);
-        }
-        else
-        {
-            if (y > primaryScreenBounds.Bottom - skipPixels)
-            {
-                if (MoveDown(x, y, 0, y - primaryScreenBounds.Bottom))
-                {
-                    return true;
-                }
-                else
-                {
-                    if (desktopBounds.Bottom > primaryScreenBounds.Bottom)
-                    {
-                        RequestedX_Ex = x;
-                        RequestedY_Ex = primaryScreenBounds.Bottom;
-                        return true;
-                    }
-                }
-            }
-        }
-
-        return false;
-    }
-#else
-
-    private static Point ConvertToUniversalValue(Point p, MyRectangle r)
-    {
-        if (!p.IsEmpty)
-        {
-            p.X = (p.X - r.Left) * 65535 / (r.Right - r.Left);
-            p.Y = (p.Y - r.Top) * 65535 / (r.Bottom - r.Top);
-        }
-
-        return p;
-    }
-
-    /* Let's say we have 3 machines A, B, and C. A is the controller machine.
-     * (x, y) is the current Mouse position in pixel.
-     * If Setting.Values.MoveMouseRelatively then (x, y) can be from any machine having the value bounded by desktopBounds (can be negative)
-     * Else (x, y) is from the controller machine which is bounded by ONLY primaryScreenBounds (>=0);
-     *
-     * The return point is from 0 to 65535 which is then mapped to the desktop of the new controlled machine by the SendInput method.
-     *  Let's say user is switching from machine B to machine C:
-     *      If Setting.Values.MoveMouseRelatively the this method is called by B and the return point is calculated by B and sent back to A, A will use it to move Mouse to the right position when switching to C.
-     *      Else this method is called by A and the return point is calculated by A.
-     * */
-
-    internal static Point MoveToMyNeighbourIfNeeded(int x, int y, ID desMachineID)
-    {
-        newDesMachineIdEx = desMachineID;
-
-        if (Math.Abs(x) > 10)
+        next = current;
+        if (Math.Abs((long)x) > 10)
         {
             Common.LastX = x;
         }
 
-        if (Math.Abs(y) > 10)
+        if (Math.Abs((long)y) > 10)
         {
             Common.LastY = y;
         }
 
-        if ((Common.GetTick() - lastJump < 100) || desMachineID == ID.ALL)
+        if (current == ID.ALL || Environment.TickCount64 - Interlocked.Read(ref lastJump) < ScreenNavigation.SwitchDelayMs)
         {
             return Point.Empty;
         }
 
-        if (Setting.Values.BlockMouseAtCorners)
-        {
-            lock (WinAPI.SensitivePoints)
-            {
-                foreach (Point p in WinAPI.SensitivePoints)
-                {
-                    if (Math.Abs(p.X - x) < 100 && Math.Abs(p.Y - y) < 100)
-                    {
-                        return Point.Empty;
-                    }
-                }
-            }
-        }
-
-        /* If Mouse is moving in the controller machine and this method is called by the controller machine.
-         * Or if Mouse is moving in the controlled machine and this method is called by the controlled machine and Setting.Values.MoveMouseRelative.
-         * */
-        if (desMachineID == Common.MachineID)
-        {
-            if (x < desktopBounds.Left + SKIP_PIXELS)
-            {
-                return MoveLeft(x, y);
-            }
-            else if (x >= desktopBounds.Right - SKIP_PIXELS)
-            {
-                return MoveRight(x, y);
-            }
-            else if (y < desktopBounds.Top + SKIP_PIXELS)
-            {
-                return MoveUp(x, y);
-            }
-            else if (y >= desktopBounds.Bottom - SKIP_PIXELS)
-            {
-                return MoveDown(x, y);
-            }
-        }
-
-        /* If Mouse is moving in the controlled machine and this method is called by the controller machine and !Setting.Values.MoveMouseRelative.
-         * Mouse location is scaled from the primary screen bound of the controller machine regardless of how many monitors the controlled machine may have.
-         * */
-        else
-        {
-            if (x < primaryScreenBounds.Left + SKIP_PIXELS)
-            {
-                return MoveLeft(x, y);
-            }
-            else if (x >= primaryScreenBounds.Right - SKIP_PIXELS)
-            {
-                return MoveRight(x, y);
-            }
-            else if (y < primaryScreenBounds.Top + SKIP_PIXELS)
-            {
-                return MoveUp(x, y);
-            }
-            else if (y >= primaryScreenBounds.Bottom - SKIP_PIXELS)
-            {
-                return MoveDown(x, y);
-            }
-        }
-
-        return Point.Empty;
-    }
-
-#endif
-
-    [SuppressMessage("Microsoft.Maintainability", "CA1502:AvoidExcessiveComplexity", Justification = "Dotnet port with style preservation")]
-    private static Point MoveRight(int x, int y)
-    {
-        string[] mc = LiveMachineMatrix;
-        if (mc == null)
+        // Local and relative input use the whole desktop. When a controller
+        // maps absolute movement to a remote peer, it uses the primary screen.
+        ID local = Common.MachineID;
+        MyRectangle bounds = current == local ? DesktopBounds : PrimaryScreenBounds;
+        var edge = ScreenNavigation.EdgeAt(x, y, bounds, input.BlockMouseAtCorners ? WinAPI.SensitivePoints : []);
+        if (edge == ScreenEdge.None || input.Matrix.Length != MAX_MACHINE || Common.Sk is not { } owner)
         {
             return Point.Empty;
         }
 
-        bool oneRow = Setting.Values.MatrixOneRow;
+        var routes = owner.Routes;
+        Span<ID> slots = stackalloc ID[MAX_MACHINE];
+        for (int i = 0; i < slots.Length; i++)
+        {
+            slots[i] = ScreenNavigation.Resolve(input.Matrix[i], local, Common.MachineName, routes);
+        }
 
-        string currentMachine = NameFromID(desMachineID);
-        if (currentMachine == null)
+        int index = ScreenNavigation.Neighbor(slots, current, edge, input.MatrixOneRow, input.MatrixCircle);
+        if (index < 0)
         {
             return Point.Empty;
         }
 
-        ID newID;
-        if (oneRow)
+        ID candidate = slots[index];
+        if (candidate == ID.NONE && remoteRequest && !input.MatrixOneRow && input.Matrix[index].Length > 0)
         {
-            bool found = false;
-            for (int i = 0; i < MAX_MACHINE; i++)
-            {
-                if (currentMachine.Trim().Equals(mc[i], StringComparison.OrdinalIgnoreCase))
-                {
-                    for (int j = i; j < MAX_MACHINE - 1; j++)
-                    {
-                        if (mc[j + 1] != null && mc[j + 1].Length > 0)
-                        {
-                            if ((newID = IdFromName(mc[j + 1])) > 0)
-                            {
-                                newDesMachineIdEx = newID;
-                                found = true;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (!found && Setting.Values.MatrixCircle)
-                    {
-                        for (int j = 0; j < i; j++)
-                        {
-                            if (mc[j] != null && mc[j].Length > 0)
-                            {
-                                if ((newID = IdFromName(mc[j])) > 0)
-                                {
-                                    newDesMachineIdEx = newID;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    break;
-                }
-            }
-        }
-        else
-        {
-            if (currentMachine.Trim().Equals(mc[0], StringComparison.OrdinalIgnoreCase) && (mc[1] != null)
-                && (mc[1].Length > 0))
-            {
-                if ((newID = IdFromName(mc[1])) > 0)
-                {
-                    newDesMachineIdEx = newID;
-                }
-            }
-            else if (currentMachine.Trim().Equals(mc[2], StringComparison.OrdinalIgnoreCase) && (mc[3] != null)
-                && (mc[3].Length > 0))
-            {
-                if ((newID = IdFromName(mc[3])) > 0)
-                {
-                    newDesMachineIdEx = newID;
-                }
-            }
-            else if (Setting.Values.MatrixCircle && currentMachine.Trim().Equals(mc[1], StringComparison.OrdinalIgnoreCase) && (mc[0] != null)
-                && (mc[0].Length > 0))
-            {
-                if ((newID = IdFromName(mc[0])) > 0)
-                {
-                    newDesMachineIdEx = newID;
-                }
-            }
-            else if (Setting.Values.MatrixCircle && currentMachine.Trim().Equals(mc[3], StringComparison.OrdinalIgnoreCase) && (mc[2] != null)
-                && (mc[2].Length > 0))
-            {
-                if ((newID = IdFromName(mc[2])) > 0)
-                {
-                    newDesMachineIdEx = newID;
-                }
-            }
+            // In a fixed grid the controller might reach the adjacent PC
+            // even when this receiver cannot. It will verify its own route.
+            candidate = IdFromName(input.Matrix[index]);
         }
 
-        // THIS LOGIC IS THE SAME FOR Move*(int x, int y) METHODS.
-        if (newDesMachineIdEx != desMachineID)
-        {
-            Logger.LogDebug("Move Right");
-
-            if (!Setting.Values.MoveMouseRelatively)
-            {
-                if (newDesMachineIdEx == Common.MachineID)
-                {
-                    /* Switching back to the controller machine, we need to scale up to the desktopBounds from primaryScreenBounds (sine !Setting.Values.MoveMouseRelatively).
-                     * primaryScreenBounds => 65535 => desktopBounds, so that the Mouse position is mapped to the right position when the controller machine has multiple monitors.
-                     * */
-                    return ConvertToUniversalValue(new Point(primaryScreenBounds.Left + JUMP_PIXELS, y), primaryScreenBounds);
-                }
-                else
-                {
-                    if (desMachineID == Common.MachineID)
-                    {
-                        /* Switching FROM the controller machine, since Mouse was not bounded/locked to the primary screen,
-                         * Mouse position can just be mapped from desktopBounds to desktopBounds
-                         * desktopBounds => 65535 => desktopBounds.
-                         * */
-                        return ConvertToUniversalValue(new Point(desktopBounds.Left + JUMP_PIXELS, y), desktopBounds);
-                    }
-                    else
-                    {
-                        /* Switching between two machines where non of them is the controller machine.
-                         * Since the current Mouse position is "mapped" from the primary monitor of the controller machine,
-                         * new Mouse position for the new controlled machine needs to be calculated from this as well.
-                         * primaryScreenBounds => 65535 => desktopBounds
-                         * */
-                        return ConvertToUniversalValue(new Point(primaryScreenBounds.Left + JUMP_PIXELS, y), primaryScreenBounds);
-                    }
-                }
-            }
-            else
-            {
-                /* In the case where Mouse is moved relatively, Mouse position is simply mapped from desktopBounds to desktopBounds.
-                 * desktopBounds => 65535 => desktopBounds.
-                 * */
-                return ConvertToUniversalValue(new Point(desktopBounds.Left + JUMP_PIXELS, y), desktopBounds);
-            }
-        }
-
-        return Point.Empty;
-    }
-
-    [SuppressMessage("Microsoft.Maintainability", "CA1502:AvoidExcessiveComplexity", Justification = "Dotnet port with style preservation")]
-    private static Point MoveLeft(int x, int y)
-    {
-        string[] mc = LiveMachineMatrix;
-        if (mc == null)
+        if (candidate is ID.NONE or ID.ALL || candidate == current)
         {
             return Point.Empty;
         }
 
-        bool oneRow = Setting.Values.MatrixOneRow;
-
-        string currentMachine = NameFromID(desMachineID);
-        if (currentMachine == null)
-        {
-            return Point.Empty;
-        }
-
-        ID newID;
-        if (oneRow)
-        {
-            bool found = false;
-            for (int i = MAX_MACHINE - 1; i >= 0; i--)
-            {
-                if (currentMachine.Trim().Equals(mc[i], StringComparison.OrdinalIgnoreCase))
-                {
-                    for (int j = i; j > 0; j--)
-                    {
-                        if (mc[j - 1] != null && mc[j - 1].Length > 0)
-                        {
-                            if ((newID = IdFromName(mc[j - 1])) != ID.NONE)
-                            {
-                                newDesMachineIdEx = newID;
-                                found = true;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (!found && Setting.Values.MatrixCircle)
-                    {
-                        for (int j = MAX_MACHINE - 1; j > i; j--)
-                        {
-                            if (mc[j] != null && mc[j].Length > 0)
-                            {
-                                if ((newID = IdFromName(mc[j])) != ID.NONE)
-                                {
-                                    newDesMachineIdEx = newID;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    break;
-                }
-            }
-        }
-        else
-        {
-            if (currentMachine.Trim().Equals(mc[1], StringComparison.OrdinalIgnoreCase) && (mc[0] != null)
-                && (mc[0].Length > 0))
-            {
-                if ((newID = IdFromName(mc[0])) != ID.NONE)
-                {
-                    newDesMachineIdEx = newID;
-                }
-            }
-            else if (currentMachine.Trim().Equals(mc[3], StringComparison.OrdinalIgnoreCase) && (mc[2] != null)
-                && (mc[2].Length > 0))
-            {
-                if ((newID = IdFromName(mc[2])) != ID.NONE)
-                {
-                    newDesMachineIdEx = newID;
-                }
-            }
-            else if (Setting.Values.MatrixCircle && currentMachine.Trim().Equals(mc[0], StringComparison.OrdinalIgnoreCase) && (mc[1] != null)
-                && (mc[1].Length > 0))
-            {
-                if ((newID = IdFromName(mc[1])) != ID.NONE)
-                {
-                    newDesMachineIdEx = newID;
-                }
-            }
-            else if (Setting.Values.MatrixCircle && currentMachine.Trim().Equals(mc[2], StringComparison.OrdinalIgnoreCase) && (mc[3] != null)
-                && (mc[3].Length > 0))
-            {
-                if ((newID = IdFromName(mc[3])) != ID.NONE)
-                {
-                    newDesMachineIdEx = newID;
-                }
-            }
-        }
-
-        if (newDesMachineIdEx != desMachineID)
-        {
-            Logger.LogDebug("Move Left");
-
-            return !Setting.Values.MoveMouseRelatively
-                ? newDesMachineIdEx == Common.MachineID
-                    ? ConvertToUniversalValue(new Point(primaryScreenBounds.Right - JUMP_PIXELS, y), primaryScreenBounds)
-                    : desMachineID == Common.MachineID
-                        ? ConvertToUniversalValue(new Point(desktopBounds.Right - JUMP_PIXELS, y), desktopBounds)
-                        : ConvertToUniversalValue(new Point(primaryScreenBounds.Right - JUMP_PIXELS, y), primaryScreenBounds)
-                : ConvertToUniversalValue(new Point(desktopBounds.Right - JUMP_PIXELS, y), desktopBounds);
-        }
-
-        return Point.Empty;
-    }
-
-    private static Point MoveUp(int x, int y)
-    {
-        if (Setting.Values.MatrixOneRow)
-        {
-            return Point.Empty;
-        }
-
-        string[] mc = LiveMachineMatrix;
-        if (mc == null)
-        {
-            return Point.Empty;
-        }
-
-        string currentMachine = NameFromID(desMachineID);
-        if (currentMachine == null)
-        {
-            return Point.Empty;
-        }
-
-        ID newID;
-        if (currentMachine.Trim().Equals(mc[2], StringComparison.OrdinalIgnoreCase) && (mc[0] != null)
-            && (mc[0].Length > 0))
-        {
-            if ((newID = IdFromName(mc[0])) != ID.NONE)
-            {
-                newDesMachineIdEx = newID;
-            }
-        }
-        else if (currentMachine.Trim().Equals(mc[3], StringComparison.OrdinalIgnoreCase) && (mc[1] != null)
-            && (mc[1].Length > 0))
-        {
-            if ((newID = IdFromName(mc[1])) != ID.NONE)
-            {
-                newDesMachineIdEx = newID;
-            }
-        }
-        else if (Setting.Values.MatrixCircle && currentMachine.Trim().Equals(mc[0], StringComparison.OrdinalIgnoreCase) && (mc[2] != null)
-            && (mc[2].Length > 0))
-        {
-            if ((newID = IdFromName(mc[2])) != ID.NONE)
-            {
-                newDesMachineIdEx = newID;
-            }
-        }
-        else if (Setting.Values.MatrixCircle && currentMachine.Trim().Equals(mc[1], StringComparison.OrdinalIgnoreCase) && (mc[3] != null)
-            && (mc[3].Length > 0))
-        {
-            if ((newID = IdFromName(mc[3])) != ID.NONE)
-            {
-                newDesMachineIdEx = newID;
-            }
-        }
-
-        if (newDesMachineIdEx != desMachineID)
-        {
-            Logger.LogDebug("Move Up");
-
-            return !Setting.Values.MoveMouseRelatively
-                ? newDesMachineIdEx == Common.MachineID
-                    ? ConvertToUniversalValue(new Point(x, primaryScreenBounds.Bottom - JUMP_PIXELS), primaryScreenBounds)
-                    : desMachineID == Common.MachineID
-                        ? ConvertToUniversalValue(new Point(x, desktopBounds.Bottom - JUMP_PIXELS), desktopBounds)
-                        : ConvertToUniversalValue(new Point(x, primaryScreenBounds.Bottom - JUMP_PIXELS), primaryScreenBounds)
-                : ConvertToUniversalValue(new Point(x, desktopBounds.Bottom - JUMP_PIXELS), desktopBounds);
-        }
-
-        return Point.Empty;
-    }
-
-    private static Point MoveDown(int x, int y)
-    {
-        if (Setting.Values.MatrixOneRow)
-        {
-            return Point.Empty;
-        }
-
-        string[] mc = LiveMachineMatrix;
-        if (mc == null)
-        {
-            return Point.Empty;
-        }
-
-        string currentMachine = NameFromID(desMachineID);
-        if (currentMachine == null)
-        {
-            return Point.Empty;
-        }
-
-        ID newID;
-        if (currentMachine.Trim().Equals(mc[0], StringComparison.OrdinalIgnoreCase) && (mc[2] != null)
-            && (mc[2].Length > 0))
-        {
-            if ((newID = IdFromName(mc[2])) != ID.NONE)
-            {
-                newDesMachineIdEx = newID;
-            }
-        }
-        else if (currentMachine.Trim().Equals(mc[1], StringComparison.OrdinalIgnoreCase) && (mc[3] != null)
-            && (mc[3].Length > 0))
-        {
-            if ((newID = IdFromName(mc[3])) != ID.NONE)
-            {
-                newDesMachineIdEx = newID;
-            }
-        }
-
-        if (Setting.Values.MatrixCircle && currentMachine.Trim().Equals(mc[2], StringComparison.OrdinalIgnoreCase) && (mc[0] != null)
-            && (mc[0].Length > 0))
-        {
-            if ((newID = IdFromName(mc[0])) != ID.NONE)
-            {
-                newDesMachineIdEx = newID;
-            }
-        }
-        else if (Setting.Values.MatrixCircle && currentMachine.Trim().Equals(mc[3], StringComparison.OrdinalIgnoreCase) && (mc[1] != null)
-            && (mc[1].Length > 0))
-        {
-            if ((newID = IdFromName(mc[1])) != ID.NONE)
-            {
-                newDesMachineIdEx = newID;
-            }
-        }
-
-        if (newDesMachineIdEx != desMachineID)
-        {
-            Logger.LogDebug("Move Down");
-
-            return !Setting.Values.MoveMouseRelatively
-                ? newDesMachineIdEx == Common.MachineID
-                    ? ConvertToUniversalValue(new Point(x, primaryScreenBounds.Top + JUMP_PIXELS), primaryScreenBounds)
-                    : desMachineID == Common.MachineID
-                        ? ConvertToUniversalValue(new Point(x, desktopBounds.Top + JUMP_PIXELS), desktopBounds)
-                        : ConvertToUniversalValue(new Point(x, primaryScreenBounds.Top + JUMP_PIXELS), primaryScreenBounds)
-                : ConvertToUniversalValue(new Point(x, desktopBounds.Top + JUMP_PIXELS), desktopBounds);
-        }
-
-        return Point.Empty;
+        next = candidate;
+        return ScreenNavigation.EntryPoint(edge, x, y, bounds);
     }
 
     internal static bool RemoveDeadMachines(ID ip)
@@ -729,11 +193,7 @@ internal static class MachineStuff
 
             _ = MachineStuff.MachinePool.TryUpdateMachineID(machineInfo.Name, package.Src, true);
 
-            if (machineInfo.Name.Equals(DesMachineName, StringComparison.OrdinalIgnoreCase))
-            {
-                Logger.LogDebug("AddToMachinePool: Des ID updated: " + Common.DesMachineID.ToString() + "/" + package.Src.ToString());
-                newDesMachineID = desMachineID = package.Src;
-            }
+            RefreshDestination(machineInfo.Name, package.Src);
 
             return machineInfo.Name;
         }
@@ -966,39 +426,28 @@ internal static class MachineStuff
             }
         }
 
-        set
-        {
-            lock (McMatrixLock)
-            {
-                if (value == null)
-                {
-                    mcMatrix = null; // Force read from registry next time.
-                    return;
-                }
-                else
-                {
-                    Setting.Values.MachineMatrixString = string.Join(",", mcMatrix = value);
-                }
-            }
-
-            Common.DoSomethingInUIThread(() =>
-            {
-                Common.MainForm.ChangeIcon(-1);
-                Common.MainForm.UpdateNotifyIcon();
-            });
-        }
+        set => SetMachineMatrix(value);
     }
 
-    private static string[] LiveMachineMatrix
+    internal static void SetMachineMatrix(string[] names, bool? oneRow = null, bool? wrap = null)
     {
-        get
+        lock (McMatrixLock)
         {
-            bool twoRow = !Setting.Values.MatrixOneRow;
-            string[] connectedMachines = twoRow ? MachineMatrix : MachineMatrix.Select(m => Common.HasConnectedSocketTo(IdFromName(m)) ? m : string.Empty).ToArray();
-            Logger.LogDebug($"Matrix: {string.Join(",", MachineMatrix.Select(Logger.MaskName))}, Connected: {string.Join(",", connectedMachines.Select(Logger.MaskName))}");
+            if (names == null)
+            {
+                mcMatrix = null; // Reload from the published settings on the next read.
+                return;
+            }
 
-            return connectedMachines;
+            mcMatrix = (string[])names.Clone();
+            Setting.Values.SetMachineMatrix(mcMatrix, oneRow, wrap);
         }
+
+        Common.DoSomethingInUIThread(() =>
+        {
+            Common.MainForm.ChangeIcon(-1);
+            Common.MainForm.UpdateNotifyIcon();
+        });
     }
 
     internal static void UpdateMachinePoolStringSetting()
@@ -1008,101 +457,106 @@ internal static class MachineStuff
 
     internal static void SendMachineMatrix()
     {
-        if (MachineMatrix == null)
+        var input = Setting.Values.Input;
+        if (input.Matrix.Length != MAX_MACHINE || Common.Sk is not { } owner || owner.ConnectionLifetime.IsCancellationRequested)
         {
             return;
         }
 
-        DATA package = new();
-
-        for (int i = 0; i < MachineMatrix.Length; i++)
+        var package = new DATA
         {
-            package.MachineName = MachineMatrix[i];
+            Des = ID.ALL,
+            Type = PackageType.Matrix
+                | (input.MatrixCircle ? PackageType.MatrixSwapFlag : 0)
+                | (input.MatrixOneRow ? 0 : PackageType.MatrixTwoRowFlag),
+        };
 
-            package.Type = PackageType.Matrix
-                | (Setting.Values.MatrixCircle ? PackageType.MatrixSwapFlag : 0)
-                | (Setting.Values.MatrixOneRow ? 0 : PackageType.MatrixTwoRowFlag);
-
+        Span<MessagePacket> cells = stackalloc MessagePacket[MAX_MACHINE];
+        for (int i = 0; i < cells.Length; i++)
+        {
+            package.MachineName = input.Matrix[i];
             package.Src = (ID)(i + 1);
-            package.Des = ID.ALL;
+            package.Id = Interlocked.Increment(ref Package.PackageID);
+            cells[i] = package.Packet;
+        }
 
-            Common.SkSend(package, null);
-
-            Logger.LogDebug($"matrixIncludedMachine sent: [{i + 1}]:[{Logger.MaskName(MachineMatrix[i])}]");
+        foreach (TcpSk route in owner.Routes)
+        {
+            if (route.Available && input.Machines.Contains(route.MachineName.Trim()))
+            {
+                route.Sender.EnqueueMatrix(cells);
+            }
         }
     }
 
-    internal static void UpdateMachineMatrix(DATA package)
+    internal static void UpdateMachineMatrix(string[] names, PackageType type)
     {
-        uint i = (uint)package.Src;
-        string matrixIncludedMachine = package.MachineName;
+        SetMachineMatrix(names, (type & PackageType.MatrixTwoRowFlag) == 0,
+            (type & PackageType.MatrixSwapFlag) != 0);
+        InitAndCleanup.ReopenSocketDueToReadError = true;
+        UpdateClientSockets(nameof(UpdateMachineMatrix));
+        Setting.Values.Changed = true;
+    }
 
-        if (i is > 0 and <= MAX_MACHINE)
+    internal static void RefreshDestination(string name, ID id)
+    {
+        if (id == desMachineID || !string.Equals(name, DesMachineName, StringComparison.OrdinalIgnoreCase))
         {
-            Logger.LogDebug($"matrixIncludedMachine: [{i}]:[{Logger.MaskName(matrixIncludedMachine)}]");
+            return;
+        }
 
-            MachineMatrix[i - 1] = matrixIncludedMachine;
-
-            if (i == MAX_MACHINE)
+        var owner = Common.Sk;
+        long generation = Common.ControlGeneration;
+        Common.DoSomethingInTheInputCallbackThread(() =>
+        {
+            if (generation == Common.ControlGeneration && ReferenceEquals(owner, Common.Sk) &&
+                owner?.FindRoute(id) is { } route && string.Equals(route.MachineName, name, StringComparison.OrdinalIgnoreCase))
             {
-                Setting.Values.MatrixCircle = (package.Type & PackageType.MatrixSwapFlag) == PackageType.MatrixSwapFlag;
-                Setting.Values.MatrixOneRow = !((package.Type & PackageType.MatrixTwoRowFlag) == PackageType.MatrixTwoRowFlag);
-                MachineMatrix = MachineMatrix; // Save
-
-                InitAndCleanup.ReopenSocketDueToReadError = true;
-
-                UpdateClientSockets("UpdateMachineMatrix");
-
-                Setting.Values.Changed = true;
+                SwitchToMachine(name);
             }
-        }
-        else
-        {
-            Logger.LogDebug("Invalid machine Matrix package!");
-        }
+        }, blocking: false);
     }
 
     internal static void SwitchToMachine(string name)
     {
-        ID id = MachineStuff.MachinePool.ResolveID(name);
-
-        if (id != ID.NONE)
+        Common.DoSomethingInTheInputCallbackThread(() =>
         {
-            // Ask current machine to hide the Mouse cursor
-            if (desMachineID != Common.MachineID)
+            ID id = ScreenNavigation.Resolve(name.Trim(), Common.MachineID, Common.MachineName,
+                Common.Sk is { } owner ? owner.Routes : []);
+            Point center = Common.GetHiddenCursorPosition();
+            if (Event.TrySwitch(id, center, byMouse: false))
             {
-                Common.SendPackage(desMachineID, PackageType.HideMouse);
+                Common.UpdateMultipleModeIconAndMenu();
             }
-
-            NewDesMachineID = Common.DesMachineID = id;
-            SwitchLocation.X = Event.XY_BY_PIXEL + primaryScreenBounds.Left + ((primaryScreenBounds.Right - primaryScreenBounds.Left) / 2);
-            SwitchLocation.Y = Event.XY_BY_PIXEL + primaryScreenBounds.Top + ((primaryScreenBounds.Bottom - primaryScreenBounds.Top) / 2);
-            SwitchLocation.ResetCount();
-            Common.UpdateMultipleModeIconAndMenu();
-            Common.HideMouseCursor(false);
-            _ = Common.EvSwitch.Set();
-        }
+        }, blocking: false);
     }
 
     internal static void SwitchToMultipleMode(bool multipleMode, bool centerScreen)
     {
+        if (Common.InputCallbackForm != null && System.Threading.Thread.CurrentThread.ManagedThreadId != Common.InputCallbackThreadID)
+        {
+            Common.DoSomethingInTheInputCallbackThread(() => SwitchToMultipleMode(multipleMode, centerScreen), blocking: false);
+            return;
+        }
+
         if (multipleMode)
         {
             PowerToysTelemetry.Log.WriteEvent(new MouseWithoutBorders.Telemetry.MouseWithoutBordersMultipleModeEvent());
-            NewDesMachineID = Common.DesMachineID = ID.ALL;
-        }
-        else
-        {
-            NewDesMachineID = Common.DesMachineID = Common.MachineID;
         }
 
+        ID target = multipleMode ? ID.ALL : Common.MachineID;
+        if (desMachineID != target && desMachineID != Common.MachineID && desMachineID != ID.NONE)
+        {
+            Common.SendPackage(desMachineID, PackageType.HideMouse);
+        }
+
+        NewDesMachineID = Common.DesMachineID = target;
         if (centerScreen)
         {
             Common.MoveMouseToCenter();
         }
 
         InitAndCleanup.ReleaseAllKeys();
-
         Common.UpdateMultipleModeIconAndMenu();
     }
 

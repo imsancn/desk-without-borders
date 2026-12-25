@@ -38,7 +38,9 @@ internal static class WinAPI
         GetScreenConfig();
     }
 
-    internal static readonly List<Point> SensitivePoints = new();
+    private static readonly List<Point> monitorCorners = new();
+    private static Point[] sensitivePoints = [];
+    internal static ReadOnlySpan<Point> SensitivePoints => Volatile.Read(ref sensitivePoints);
 
     private static bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref NativeMethods.RECT lprcMonitor, IntPtr dwData)
     {
@@ -101,18 +103,24 @@ internal static class WinAPI
             }
         }
 
-        lock (SensitivePoints)
-        {
-            SensitivePoints.Add(new Point(mi.rcMonitor.Left, mi.rcMonitor.Top));
-            SensitivePoints.Add(new Point(mi.rcMonitor.Right, mi.rcMonitor.Top));
-            SensitivePoints.Add(new Point(mi.rcMonitor.Right, mi.rcMonitor.Bottom));
-            SensitivePoints.Add(new Point(mi.rcMonitor.Left, mi.rcMonitor.Bottom));
-        }
+        monitorCorners.Add(new Point(mi.rcMonitor.Left, mi.rcMonitor.Top));
+        monitorCorners.Add(new Point(mi.rcMonitor.Right, mi.rcMonitor.Top));
+        monitorCorners.Add(new Point(mi.rcMonitor.Right, mi.rcMonitor.Bottom));
+        monitorCorners.Add(new Point(mi.rcMonitor.Left, mi.rcMonitor.Bottom));
 
         return true;
     }
 
     internal static void GetScreenConfig()
+    {
+        // Serialize monitor enumeration. The hook only reads a completed array.
+        lock (monitorCorners)
+        {
+            RefreshScreenConfig();
+        }
+    }
+
+    private static void RefreshScreenConfig()
     {
         try
         {
@@ -150,12 +158,9 @@ internal static class WinAPI
                 if (Screen.AllScreens[i].Bounds.Bottom > desktopBounds.Bottom) desktopBounds.Bottom = Screen.AllScreens[i].Bounds.Bottom;
             }
 #else
-            lock (SensitivePoints)
-            {
-                SensitivePoints.Clear();
-            }
-
+            monitorCorners.Clear();
             NativeMethods.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, MonitorEnumProc, IntPtr.Zero);
+            Volatile.Write(ref sensitivePoints, monitorCorners.ToArray());
 
             // 1000 calls to EnumDisplayMonitors cost a dozen of milliseconds
 #endif

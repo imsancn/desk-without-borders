@@ -65,88 +65,58 @@ namespace MouseWithoutBorders.Class
             return c;
         }
 
+        private static readonly LatestUiUpdate<Point> CursorUpdate = new(ApplyCursor);
         private static int hiding;
-        private static NativeMethods.CURSORINFO ci;
 
         internal static void ShowFakeMouseCursor(int x, int y)
         {
-            if (Setting.Values.DrawMouse)
+            bool hide = x == int.MinValue || y == int.MinValue || !Setting.Values.DrawMouse;
+            if (hide && CursorUpdate.IsIdle && Common.MouseCursorForm == null)
             {
-                ci.cbSize = Marshal.SizeOf(typeof(NativeMethods.CURSORINFO));
-                _ = NativeMethods.GetCursorInfo(out ci);
-
-                // The cursor is hidden or suppressed.q
-                if (ci.flags != 1)
-                {
-                    Common.DoSomethingInTheInputCallbackThread(
-                        () =>
-                    {
-                        Common.MouseCursorForm ??= new FrmMouseCursor();
-
-                        try
-                        {
-                            Common.MouseCursorForm.Text = string.Empty;
-
-                            if (x == int.MinValue || y == int.MinValue)
-                            {
-                                hiding = 3;
-                            }
-
-                            if (hiding > 0)
-                            {
-                                hiding--;
-
-                                Common.MouseCursorForm.Hide();
-                            }
-                            else
-                            {
-                                Common.MouseCursorForm.Left = x + 1;
-                                Common.MouseCursorForm.Top = y + 1;
-                                Common.MouseCursorForm.Width = Common.MouseCursorForm.Height = 32;
-                                Common.MouseCursorForm.TopMost = true;
-                                Common.MouseCursorForm.Show();
-                            }
-                        }
-                        catch (NullReferenceException)
-                        {
-                            Logger.Log($"{nameof(Common.MouseCursorForm)} has been set to null by another thread.");
-                            Common.MouseCursorForm = new FrmMouseCursor();
-                        }
-                        catch (ObjectDisposedException)
-                        {
-                            Logger.Log($"{nameof(Common.MouseCursorForm)} has been disposed.");
-                            Common.MouseCursorForm = new FrmMouseCursor();
-                        }
-                    },
-                        false);
-
-                    return;
-                }
+                return;
             }
 
-            Common.DoSomethingInTheInputCallbackThread(
-                () =>
-            {
-                if (Common.MouseCursorForm != null)
-                {
-                    try
-                    {
-                        Common.MouseCursorForm.Close();
-                        Common.MouseCursorForm.Dispose();
-                    }
-                    catch (NullReferenceException)
-                    {
-                        Logger.Log($"{nameof(Common.MouseCursorForm)} has already been set to null by another thread!");
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        Logger.Log($"{nameof(Common.MouseCursorForm)} has already been disposed!");
-                    }
+            CursorUpdate.Post(Common.InputCallbackForm, hide ? new Point(int.MinValue, int.MinValue) : new Point(x, y));
+        }
 
-                    Common.MouseCursorForm = null;
-                }
-            },
-                false);
+        private static void ApplyCursor(Point point)
+        {
+            var form = Common.MouseCursorForm;
+            if (form?.IsDisposed == true)
+            {
+                Common.MouseCursorForm = form = null;
+            }
+
+            var info = new NativeMethods.CURSORINFO { cbSize = Marshal.SizeOf<NativeMethods.CURSORINFO>() };
+            if (!Setting.Values.DrawMouse || !NativeMethods.GetCursorInfo(ref info) || info.flags == 1)
+            {
+                Common.MouseCursorForm = null;
+                form?.Dispose();
+                return;
+            }
+
+            if (point.X == int.MinValue || point.Y == int.MinValue)
+            {
+                hiding = 3;
+            }
+
+            if (hiding > 0)
+            {
+                hiding--;
+                form?.Hide();
+                return;
+            }
+
+            if (form == null)
+            {
+                Common.MouseCursorForm = form = new FrmMouseCursor { Text = string.Empty, TopMost = true };
+            }
+
+            form.SetBounds(point.X + 1, point.Y + 1, 32, 32);
+            if (!form.Visible)
+            {
+                form.Show();
+            }
         }
     }
 }

@@ -5,7 +5,6 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
-using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -23,14 +22,11 @@ namespace MouseWithoutBorders.Core;
 
 internal static class Event
 {
-    private static readonly DATA KeybdPackage = new();
-    private static readonly DATA MousePackage = new();
 #pragma warning disable SA1307 // Accessible fields should begin with upper-case names
     internal static ulong inputEventCount;
     internal static ulong invalidPackageCount;
 #pragma warning restore SA1307
-    internal static int MOVE_MOUSE_RELATIVE = 100000;
-    internal static int XY_BY_PIXEL = 300000;
+    internal const int MOVE_MOUSE_RELATIVE = 100000;
 
     static Event()
     {
@@ -67,58 +63,37 @@ internal static class Event
         {
             Common.PaintCount = 0;
 
-            // Check if easy mouse setting is enabled.
-            bool isEasyMouseEnabled = IsSwitchingByMouseEnabled();
-
-            if (isEasyMouseEnabled && Common.Sk != null && (Common.DesMachineID == Common.MachineID || !Setting.Values.MoveMouseRelatively) && e.dwFlags == WM.WM_MOUSEMOVE)
+            InputSettings input = Setting.Values.Input;
+            ID target = Common.DesMachineID;
+            if (IsSwitchingByMouseEnabled(input) && Common.Sk != null &&
+                (target == Common.MachineID || !input.MoveMouseRelatively) && e.dwFlags == WM.WM_MOUSEMOVE)
             {
-                Point p = MachineStuff.MoveToMyNeighbourIfNeeded(e.X, e.Y, MachineStuff.desMachineID);
-
-                // Check if easy mouse switches are disabled when an application is running in fullscreen mode,
-                // if they are, check that there is no application running in fullscreen mode before switching.
-                if (!p.IsEmpty && Common.IsEasyMouseSwitchAllowed())
+                Point p = MachineStuff.MoveToMyNeighbourIfNeeded(e.X, e.Y, target, input, out ID next);
+                if (!p.IsEmpty && Common.IsEasyMouseSwitchAllowed(input) && TrySwitch(next, p, byMouse: true))
                 {
-                    Clipboard.HasSwitchedMachineSinceLastCopy = true;
+                    if (target == Common.MachineID)
+                    {
+                        myLastX = e.X;
+                        myLastY = e.Y;
+                    }
 
-                    Logger.LogDebug(string.Format(
-                        CultureInfo.CurrentCulture,
-                        "***** Host Machine: newDesMachineIdEx set = [{0}]. Mouse is now at ({1},{2})",
-                        MachineStuff.newDesMachineIdEx,
-                        e.X,
-                        e.Y));
-
-                    myLastX = e.X;
-                    myLastY = e.Y;
-
-                    PrepareToSwitchToMachine(MachineStuff.newDesMachineIdEx, p);
+                    // The switch has already queued its own absolute position.
+                    return;
                 }
             }
 
-            if (MachineStuff.desMachineID != Common.MachineID && MachineStuff.SwitchLocation.Count <= 0)
+            if (target != Common.MachineID && target == Common.DesMachineID)
             {
-                MousePackage.Des = MachineStuff.desMachineID;
-                MousePackage.Type = PackageType.Mouse;
-                MousePackage.Md.dwFlags = e.dwFlags;
-                MousePackage.Md.WheelDelta = e.WheelDelta;
-
-                // Relative move
-                if (Setting.Values.MoveMouseRelatively && Math.Abs(dx) >= MOVE_MOUSE_RELATIVE && Math.Abs(dy) >= MOVE_MOUSE_RELATIVE)
+                bool relative = input.MoveMouseRelatively && target != ID.ALL && e.dwFlags == WM.WM_MOUSEMOVE;
+                if (relative && dx == 0 && dy == 0)
                 {
-                    MousePackage.Md.X = dx;
-                    MousePackage.Md.Y = dy;
-                }
-                else
-                {
-                    MousePackage.Md.X = (e.X - MachineStuff.primaryScreenBounds.Left) * 65535 / Common.screenWidth;
-                    MousePackage.Md.Y = (e.Y - MachineStuff.primaryScreenBounds.Top) * 65535 / Common.screenHeight;
+                    return;
                 }
 
-                Common.SkSend(MousePackage, null);
-
-                if (MousePackage.Md.dwFlags is WM.WM_LBUTTONUP or WM.WM_RBUTTONUP)
-                {
-                    Thread.Sleep(10);
-                }
+                e.X = relative ? dx : MouseLocation.Normalize(e.X, MachineStuff.primaryScreenBounds.Left, Common.screenWidth);
+                e.Y = relative ? dy : MouseLocation.Normalize(e.Y, MachineStuff.primaryScreenBounds.Top, Common.screenHeight);
+                Common.SendMessage(new MessagePacket { Des = target, Type = PackageType.Mouse, Md = e },
+                    relative ? MoveKind.Relative : MoveKind.Absolute);
 
                 NativeMethods.GetCursorPos(ref actualLastPos);
 
@@ -149,90 +124,92 @@ internal static class Event
         }
     }
 
-    internal static bool IsSwitchingByMouseEnabled()
-    {
-        return (EasyMouseOption)Setting.Values.EasyMouse == EasyMouseOption.Enable || InputHook.EasyMouseKeyDown;
-    }
+    internal static bool IsSwitchingByMouseEnabled(InputSettings input) =>
+        (EasyMouseOption)input.EasyMouse == EasyMouseOption.Enable || InputHook.EasyMouseKeyDown;
 
-    internal static void PrepareToSwitchToMachine(ID newDesMachineID, Point desMachineXY)
+    // Only the input thread commits a live switch. Grab the authenticated
+    // destination once and never resolve an in-flight anchor to a new socket.
+    internal static bool TrySwitch(ID target, Point position, bool byMouse)
     {
-        Logger.LogDebug($"PrepareToSwitchToMachine: newDesMachineID = {newDesMachineID}, desMachineXY = {desMachineXY}");
-
-        if (((Common.GetTick() - MachineStuff.lastJump < 100) && (Common.GetTick() - MachineStuff.lastJump > 0)) || MachineStuff.desMachineID == ID.ALL)
+        ID previous = Common.DesMachineID;
+        long now = Environment.TickCount64;
+        if (target is ID.NONE or ID.ALL || (byMouse &&
+            (previous == ID.ALL || target == previous || now - Interlocked.Read(ref MachineStuff.lastJump) < ScreenNavigation.SwitchDelayMs)))
         {
-            Logger.LogDebug("PrepareToSwitchToMachine: lastJump");
-            return;
+            return false;
         }
 
-        MachineStuff.lastJump = Common.GetTick();
-
-        string newDesMachineName = MachineStuff.NameFromID(newDesMachineID);
-
-        if (!Common.IsConnectedTo(newDesMachineID))
+        SocketStuff owner = Common.Sk;
+        TcpSk destination = owner?.FindRoute(target);
+        if (target != Common.MachineID && destination == null)
         {
-            // Connection lost, cancel switching
-            Logger.LogDebug("No active connection found for " + Logger.MaskName(newDesMachineName));
-
-            // ShowToolTip("No active connection found for [" + newDesMachineName + "]!", 500);
+            return false;
         }
-        else
-        {
-            MachineStuff.newDesMachineID = newDesMachineID;
-            MachineStuff.SwitchLocation.X = desMachineXY.X;
-            MachineStuff.SwitchLocation.Y = desMachineXY.Y;
-            MachineStuff.SwitchLocation.ResetCount();
-            _ = Common.EvSwitch.Set();
 
-            // PostMessage(mainForm.Handle, WM_SWITCH, IntPtr.Zero, IntPtr.Zero);
-            if (newDesMachineID != DragDrop.DragMachine)
-            {
-                if (!DragDrop.IsDragging && !DragDrop.IsDropping)
-                {
-                    if (DragDrop.MouseDown && !Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
-                    {
-                        DragDrop.DragDropStep02();
-                    }
-                }
-                else if (DragDrop.DragMachine != (ID)1)
-                {
-                    DragDrop.ChangeDropMachine();
-                }
-            }
-            else
+        Interlocked.Exchange(ref MachineStuff.lastJump, now);
+        MachineStuff.NewDesMachineID = target;
+        if (byMouse)
+        {
+            Clipboard.HasSwitchedMachineSinceLastCopy = true;
+            // ExplorerDragDrop deliberately uses the new target as Src while
+            // Des still points to the machine that owns the drag.
+            if (target == DragDrop.DragMachine)
             {
                 DragDrop.DragDropStep11();
             }
-
-            // Change des machine
-            if (MachineStuff.desMachineID != newDesMachineID)
+            else if (!DragDrop.IsDragging && !DragDrop.IsDropping)
             {
-                Logger.LogDebug("MouseEvent: Switching to new machine:" + Logger.MaskName(newDesMachineName));
-
-                // Ask current machine to hide the Mouse cursor
-                if (newDesMachineID != ID.ALL && MachineStuff.desMachineID != Common.MachineID)
+                if (DragDrop.MouseDown && !Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
                 {
-                    Common.SendPackage(MachineStuff.desMachineID, PackageType.HideMouse);
+                    DragDrop.DragDropStep02();
                 }
-
-                Common.DesMachineID = newDesMachineID;
-
-                if (MachineStuff.desMachineID == Common.MachineID)
-                {
-                    if (Common.GetTick() - Clipboard.clipboardCopiedTime < Clipboard.BIG_CLIPBOARD_DATA_TIMEOUT)
-                    {
-                        Clipboard.clipboardCopiedTime = 0;
-                        Clipboard.GetRemoteClipboard("PrepareToSwitchToMachine");
-                    }
-                }
-                else
-                {
-                    // Ask the new active machine to get clipboard data (if the data is too big)
-                    Common.SendPackage(MachineStuff.desMachineID, PackageType.MachineSwitched);
-                }
-
-                _ = Interlocked.Increment(ref Common.switchCount);
+            }
+            else if (DragDrop.DragMachine != (ID)1)
+            {
+                DragDrop.ChangeDropMachine();
             }
         }
+
+        if (previous != Common.MachineID && previous != target)
+        {
+            Common.SendPackage(previous, PackageType.HideMouse);
+        }
+
+        ControlSession session = Common.SelectControl(target, destination);
+        var location = new MouseLocation(target, session.Generation, position, Pixels: !byMouse);
+        if (target != Common.MachineID)
+        {
+            Common.Hook?.SetRemoteLocation(location);
+            MessagePacket anchor = location.Anchor(MachineStuff.PrimaryScreenBounds);
+            anchor.Src = Common.MachineID;
+            if (!ReferenceEquals(owner, Common.Sk) || !destination.Available ||
+                !destination.Sender.EnqueueSwitch(anchor, location.Generation, notifyClipboard: byMouse))
+            {
+                ReturnToLocal();
+                return false;
+            }
+
+            destination.Peer.MarkInput();
+        }
+        else if (byMouse)
+        {
+            Clipboard.PullPending(nameof(TrySwitch));
+        }
+
+        MachineStuff.PublishLocation(location);
+        if (byMouse)
+        {
+            Interlocked.Increment(ref Common.switchCount);
+        }
+
+        return true;
+    }
+
+    internal static void ReturnToLocal()
+    {
+        MachineStuff.NewDesMachineID = Common.DesMachineID = Common.MachineID;
+        MachineStuff.PublishLocation(new MouseLocation(Common.MachineID, Common.ControlGeneration,
+            new Point(myLastX, myLastY), Pixels: true));
     }
 
     internal static void SaveSwitchCount()
@@ -252,23 +229,16 @@ internal static class Event
         try
         {
             Common.PaintCount = 0;
-            if (MachineStuff.desMachineID != MachineStuff.newDesMachineID)
+            ID target = Common.DesMachineID;
+            if (target != Common.MachineID)
             {
-                Logger.LogDebug("KeybdEvent: Switching to new machine...");
-                Common.DesMachineID = MachineStuff.newDesMachineID;
-            }
-
-            if (MachineStuff.desMachineID != Common.MachineID)
-            {
-                KeybdPackage.Des = MachineStuff.desMachineID;
-                KeybdPackage.Type = PackageType.Keyboard;
-                KeybdPackage.Kd = e;
-                KeybdPackage.DateTime = Common.GetTick();
-                Common.SkSend(KeybdPackage, null);
-                if (KeybdPackage.Kd.dwFlags is WM.WM_KEYUP or WM.WM_SYSKEYUP)
+                Common.SendMessage(new MessagePacket
                 {
-                    Thread.Sleep(10);
-                }
+                    Des = target,
+                    Type = PackageType.Keyboard,
+                    DateTime = Common.GetTick(),
+                    Kd = e,
+                });
             }
         }
         catch (Exception ex)

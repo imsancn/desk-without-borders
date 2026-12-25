@@ -64,7 +64,7 @@ namespace MouseWithoutBorders.Class
         private readonly TaskScheduler _saveScheduler = TaskScheduler.Default;
         private readonly IPairingKeyCodec _pairingKeyCodec;
         private long _saveSequence;
-        private long _lastWrittenSequence;
+        private long _settledSaveSequence;
         private string _lastWrittenJson;
         private Task _lastSaveTask = Task.CompletedTask;
 
@@ -83,7 +83,7 @@ namespace MouseWithoutBorders.Class
         // Avoid instantly saving every change to the file when updating properties.
         public bool PauseInstantSaving { get; set; }
 
-        private void UpdateSettingsFromJson()
+        internal void UpdateSettingsFromJson()
         {
             lock (_reloadLock)
             {
@@ -183,7 +183,7 @@ namespace MouseWithoutBorders.Class
                         {
                             sequence = _saveSequence;
                             input = _input;
-                            if (PauseInstantSaving || sequence > _lastWrittenSequence)
+                            if (PauseInstantSaving || sequence > _settledSaveSequence)
                             {
                                 return;
                             }
@@ -353,53 +353,56 @@ namespace MouseWithoutBorders.Class
 
         private void WriteSnapshotWithRetry(string serializedSettings, long sequence)
         {
-            bool saved = false;
-
-            for (int i = 0; i < 5; ++i)
+            // Only writers can wait for file IO and retries. A failed write must
+            // neither poison the watcher's self-write filter nor leave it paused.
+            lock (_writeLock)
             {
+                lock (_loadingSettingsLock)
+                {
+                    if (sequence <= _settledSaveSequence)
+                    {
+                        return;
+                    }
+                }
+
+                bool saved = false;
                 try
                 {
-                    lock (_writeLock)
+                    for (int i = 0; i < 5; ++i)
                     {
-                        lock (_loadingSettingsLock)
+                        try
                         {
-                            if (sequence <= _lastWrittenSequence)
+                            _settingsUtils.SaveSettings(serializedSettings, MouseWithoutBordersSettings.ModuleName);
+                            saved = true;
+                            return;
+                        }
+                        catch (UnauthorizedAccessException ex)
+                        {
+                            Logger.Log($"Failed to write settings (access denied): {ex.Message}");
+                            EventLogger.LogEvent($"Failed to write settings: {ex.Message}", System.Diagnostics.EventLogEntryType.Error);
+                            return;
+                        }
+                        catch (IOException ex)
+                        {
+                            Logger.Log($"Failed to write settings (attempt {i + 1}/5): {ex.Message}");
+                            EventLogger.LogEvent($"Failed to write settings: {ex.Message}", System.Diagnostics.EventLogEntryType.Error);
+                            if (i < 4)
                             {
-                                return;
+                                Thread.Sleep(500);
                             }
                         }
-
-                        // A pending sequence suppresses watcher callbacks. Commit the
-                        // JSON and sequence together only after a successful replace.
-                        _settingsUtils.SaveSettings(serializedSettings, MouseWithoutBordersSettings.ModuleName);
-                        lock (_loadingSettingsLock)
+                    }
+                }
+                finally
+                {
+                    lock (_loadingSettingsLock)
+                    {
+                        _settledSaveSequence = sequence;
+                        if (saved)
                         {
                             _lastWrittenJson = serializedSettings;
-                            _lastWrittenSequence = sequence;
                         }
                     }
-
-                    saved = true;
-                }
-                catch (UnauthorizedAccessException ex)
-                {
-                    Logger.Log($"Failed to write settings (access denied): {ex.Message}");
-                    EventLogger.LogEvent($"Failed to write settings: {ex.Message}", System.Diagnostics.EventLogEntryType.Error);
-                    break;
-                }
-                catch (IOException ex)
-                {
-                    Logger.Log($"Failed to write settings (attempt {i + 1}/5): {ex.Message}");
-                    EventLogger.LogEvent($"Failed to write settings: {ex.Message}", System.Diagnostics.EventLogEntryType.Error);
-                }
-
-                if (saved)
-                {
-                    break;
-                }
-                else
-                {
-                    Thread.Sleep(500);
                 }
             }
         }
@@ -545,11 +548,13 @@ namespace MouseWithoutBorders.Class
             set => SetMachineMatrix(value.Split(","));
         }
 
-        internal void SetMachineMatrix(IEnumerable<string> machineNames)
+        internal void SetMachineMatrix(IEnumerable<string> machineNames, bool? oneRow = null, bool? wrap = null)
         {
             lock (_loadingSettingsLock)
             {
                 _properties.ReplaceMachineMatrixString(machineNames);
+                _properties.MatrixOneRow = oneRow ?? _properties.MatrixOneRow;
+                _properties.WrapMouse = wrap ?? _properties.WrapMouse;
                 PublishInput();
                 if (!PauseInstantSaving)
                 {

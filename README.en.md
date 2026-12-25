@@ -1,4 +1,4 @@
-# Desk without Borders (DWB / 桌无界) v1.4.0
+# Desk without Borders (DWB / 桌无界)
 
 **Language:** [简体中文](README.md) | **English**
 
@@ -7,7 +7,7 @@ A standalone fork of [`microsoft/PowerToys`](https://github.com/microsoft/PowerT
 - Chinese name: **桌无界** (English short name, executable, directory, and service identifiers use **`DWB`**)
 - Author / Maintainer: [`imsancn`](https://github.com/imsancn)
 - Repository: [`imsancn/desk-without-borders`](https://github.com/imsancn/desk-without-borders)
-- Current version: `v1.4.0`
+- Current version: `v1.5.0`
 - License: GPL-3.0 (see [`LICENSE`](LICENSE); upstream Microsoft MIT notices in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md))
 - Target platform: Windows 10 / 11 (64-bit `win-x64`)
 - Toolchain: `.NET 11 SDK` (`11.0.101`)
@@ -41,38 +41,7 @@ A standalone fork of [`microsoft/PowerToys`](https://github.com/microsoft/PowerT
 
 ## Release Notes
 
-### v1.4.0
-- **Bilingual UI & English documentation**: Added a live language switcher with persisted `Language` setting (`System` / Simplified Chinese / English) and added `README.en.md` (bundled in release packages).
-- **Low-latency input pipeline**: Introduced `OutboundInputDispatcher`, `PeerSession`, and `ClipboardAssembler` to reduce cross-screen mouse movement latency and jitter.
-- **Diagnostics, debug overlay & built-in log viewer**: Added `DebugMode`, real-time performance metrics and charts (`PerformanceDiagnostics` / `FluentPerfChart`), desktop debug overlay (`FrmDebugOverlay`), built-in log viewer (`LogViewerService`), and `FluentToast` / `FluentToolTip` components.
-- **Unit tests**: Added `tests/MouseWithoutBorders.UnitTests` covering core modules.
-
-### v1.3.0
-- **Relicensed to GPL-3.0**: Switched the project and its derivative modifications to **GNU GPL v3.0**, adding [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) (bundled in release packages) to preserve upstream Microsoft and NuGet MIT license notices.
-- **UI & tray status polish**: Removed redundant pairing buttons, elevated banner, and dead tray items; added live per-machine connection status dots to the tray hover tooltip with safe 63-character truncation.
-- **Documentation previews**: Added sanitized preview screenshots of Light/Dark main windows, the IP-initiated pairing wizard, and the 6-digit verification code confirmation dialog.
-
-### v1.2.1
-- **Connection & reconnect reliability**: Avoided blocking reverse DNS lookups when accepting connections, auto-recorded usable LAN IPv4 addresses into IP mappings, prevented duplicate concurrent connect/resolve attempts per peer, and fixed subnet check and disconnect detection logic.
-- **Settings persistence**: Added synchronous writes for critical pairing/setting changes, waited for pending saves on exit (`FlushPendingSaves`), and skipped redundant writes for unchanged values.
-
-### v1.2.0
-- **Chinese brand name**: Updated product display name to **桌无界 (Desk without Borders)** while keeping `DWB` identifiers for full compatibility.
-- **Windows 11 Fluent Design overhaul**: Added a custom Fluent control library and redesigned the settings window, setup wizard, pairing confirmation dialog, machine matrix cards, About dialog, and tray menu.
-- **Light / Dark / System theming**: Added a theme engine and persisted `ThemeMode` setting (defaults to `System`) with hot reload and DWM immersive titlebars.
-- **New branding & icons**: Replaced app and tray connection status icons.
-
-### v1.1.0
-- **IP-initiated pairing with 6-digit verification code**: Reuses port `15101` with an ephemeral `ECDH P-256 + HKDF-SHA256 + AES-256-GCM` channel to sync pairing keys, IP mappings, and the machine matrix after confirmation.
-- **Integrated wizard flow**: Settings and tray IP pairing entries reuse the setup wizard while preserving existing paired machines and connections; manual key pairing remains available.
-- **Shorter package names & uninstall script**: Renamed release archives to `DWB-v1.1.0-x64-lite.zip` / `DWB-v1.1.0-x64-full.zip` and bundled `uninstall.ps1`.
-
-### v1.0.0
-- **Rebrand & first standalone release**: Renamed to **DWB (Desk without Borders)** as `v1.0.0`.
-- **Binary & service rename**: Renamed outputs to `DWB.exe`, `DWBHelper.exe`, `DWBService.exe`, and optional Windows service to `DWB.Service`.
-- **Config & log relocation**: Moved data to `%LOCALAPPDATA%\DWB\` (desktop transfers default to `Desktop\DWB\`) with automatic one-time migration from `%LOCALAPPDATA%\MouseWithoutBorders\settings.json`.
-- **Raw Input edge-cursor fix**: Kept the cursor at the exit edge during machine switches.
-- **Versioned archive naming**: Embedded version numbers directly in release folder and `.zip` names.
+See [`CHANGELOG.en.md`](CHANGELOG.en.md) for the full version history (Chinese version: [`CHANGELOG.md`](CHANGELOG.md)).
 
 ---
 
@@ -80,8 +49,8 @@ A standalone fork of [`microsoft/PowerToys`](https://github.com/microsoft/PowerT
 
 | Folder / Archive | Prerequisite | Notes |
 | :--- | :--- | :--- |
-| `DWB-v1.4.0-x64-lite` (`DWB-v1.4.0-x64-lite.zip`) | Requires **.NET 11 Desktop Runtime (x64)** | Compact download when the runtime is already installed |
-| `DWB-v1.4.0-x64-full` (`DWB-v1.4.0-x64-full.zip`) | **No dependencies** | Self-contained; extract and run on any Windows 10/11 x64 PC |
+| `DWB-v1.5.0-x64-lite` (`DWB-v1.5.0-x64-lite.zip`) | Requires **.NET 11 Desktop Runtime (x64)** | Compact download when the runtime is already installed |
+| `DWB-v1.5.0-x64-full` (`DWB-v1.5.0-x64-full.zip`) | **No dependencies** | Self-contained; extract and run on any Windows 10/11 x64 PC |
 
 Both flavors include the same 3 executables (must stay in the same directory):
 - `DWB.exe`: Main app (tray icon, settings window, pairing wizard, input control, and networking)

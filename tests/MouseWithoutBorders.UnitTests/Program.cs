@@ -13,13 +13,24 @@ namespace MouseWithoutBorders.UnitTests;
 // Offline, no UI, SendInput, user config, real clipboard or network required.
 internal static partial class Program
 {
-    private static int Main()
+    private static int Main(string[] args)
     {
         Action[] tests =
         [
-            WireLayout, PeerDeduplication, ClipboardInterleaving, ClipboardBoundaries,
-            ClipboardText, BlockedSettingsWriter,
+            WireLayout, InputLayout, InputEcho, PeerDeduplication, ClipboardInterleaving, ClipboardBoundaries,
+            ClipboardText, PendingClipboard, BlockedSettingsWriter, FailedSettingsWriter, ReloadSettings, DispatchOrder, MergeBoundaries,
+            SlowPeerIsolation, ExpiredInput, UnknownWrite, QueueExhaustion, ClipboardScheduling, StickyRoutingAndRelease,
+            BroadcastGesture, PinnedControl, FirstEventAfterSwitch, ExplorerDragRelease, ScreenEdges, ScreenMatrix, MatrixPublication,
+            BufferedCuts, BurstDrain, TruncatedRecord, InterleavedMessageStream, LegacyClipboardReader, PasteOrdering,
+            BulkPayloads, BulkCommitAndCancellation, PacingBudget, BulkWorkerIsolation,
+            LatestUiOnly, MessageSocketOptions, LatencyPercentiles,
         ];
+
+        if (args.Contains("--stress"))
+        {
+            Console.WriteLine($"Stress: send={LatencyOptions.TuneSendBuffer}, buffers={LatencyOptions.TuneBuffers}, pacing={LatencyOptions.PaceTransfers}, priority={LatencyOptions.PrioritizeInput}");
+            tests = [.. tests, LoopbackIdentification, LoopbackCrossTraffic, LoopbackTransfers, LoopbackClipboardMulticast, LoopbackStalledReader];
+        }
 
         int failed = 0;
         foreach (Action test in tests)
@@ -46,6 +57,26 @@ internal static partial class Program
         {
             throw new InvalidOperationException(reason ?? "Unexpected result");
         }
+    }
+
+    private static void LatencyPercentiles()
+    {
+        var samples = new LatencyWindow();
+        Check(samples.Snapshot() == default);
+        long ms = System.Diagnostics.Stopwatch.Frequency / 1000;
+        for (int i = 99; i >= 0; i--)
+        {
+            samples.Record(ms * i);
+        }
+
+        var first = samples.Snapshot();
+        Check(first.Count == 100 && first.OverOneMs == 98);
+        Check(first.P50 == 49 && first.P95 == 94 && first.P99 == 98 && first.Max == 99);
+        Parallel.For(0, LatencyWindow.Capacity, _ => samples.Record(0));
+        var wrapped = samples.Snapshot();
+        Check(wrapped.Count == LatencyWindow.Capacity && wrapped.OverOneMs == 0 && wrapped.Max == 0);
+        samples.Reset();
+        Check(samples.Snapshot() == default && first.Count == 100);
     }
 
     private static void WireLayout()
@@ -84,6 +115,69 @@ internal static partial class Program
             DATA copy = new(actual[..length]);
             Check(copy.Id == snapshot.Id && copy.Bytes.SequenceEqual(expected[..length]));
         }
+    }
+
+    private static void InputLayout()
+    {
+        // Check the blittable arguments without invoking user32.
+        Check(Marshal.OffsetOf<NativeMethods.INPUT>(nameof(NativeMethods.INPUT.mi)) == 4);
+        Check(Marshal.OffsetOf<NativeMethods.INPUT64>(nameof(NativeMethods.INPUT64.mi)) == 8);
+        Check(Environment.Is64BitProcess
+            ? Marshal.SizeOf<NativeMethods.INPUT64>() == 40
+            : Marshal.SizeOf<NativeMethods.INPUT>() == 28);
+        NativeMethods.INPUT mouse = default;
+        mouse.mi = new() { dx = -50, dy = 46, mouseData = 120, dwFlags = 1, time = 7, dwExtraInfo = (IntPtr)17 };
+        var native = InputSimulation.ToNative64(mouse);
+        Check(native.type == 0 && native.mi.Equals(mouse.mi));
+        NativeMethods.INPUT keyboard = default;
+        keyboard.type = 1;
+        keyboard.ki = new() { wVk = 65, wScan = 30, dwFlags = 2, time = 1, dwExtraInfo = (IntPtr)91 };
+        native = InputSimulation.ToNative64(keyboard);
+        Check(native.type == 1 && native.ki.Equals(keyboard.ki));
+        Check(InputSimulation.ScaleCoordinate(0, -1920, 1920, 1920) == -65535);
+        Check(InputSimulation.ScaleCoordinate(65535, -1920, 1920, 1920) == 65535);
+        Check(InputSimulation.ScaleCoordinate(65535, -20000, 30000, 2000) == 15 * 65535);
+        Check(InputSimulation.ScaleCoordinate(1000, 0, 1080, 1080) == 1000);
+    }
+
+    private static void InputEcho()
+    {
+        // dwExtraInfo is pointer-sized and aligned in both hook records.
+        Check(Marshal.OffsetOf<InputHook.MouseLLHookStruct>(nameof(InputHook.MouseLLHookStruct.DwExtraInfo)) ==
+            (Environment.Is64BitProcess ? 24 : 20));
+        Check(Marshal.OffsetOf<InputHook.KeyboardHookStruct>(nameof(InputHook.KeyboardHookStruct.DwExtraInfo)) == 16);
+        Check(Marshal.SizeOf<InputHook.MouseLLHookStruct>() == (Environment.Is64BitProcess ? 32 : 24));
+        Check(Marshal.SizeOf<InputHook.KeyboardHookStruct>() == (Environment.Is64BitProcess ? 24 : 20));
+
+        NativeMethods.INPUT mouse = default;
+        mouse.mi = new() { dx = -42, dy = 8, dwFlags = 1 };
+        InputSimulation.MarkInjected(ref mouse);
+        var hook = new InputHook.MouseLLHookStruct { Flags = 1, DwExtraInfo = mouse.mi.dwExtraInfo };
+        Check(mouse.mi.dx == -42 && mouse.mi.dy == 8 && mouse.mi.dwFlags == 1);
+        Check(InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
+        Check(InputHook.IsOwnMouseInput(hook, WM.WM_LBUTTONUP));
+        hook.Flags = 0;
+        Check(!InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
+
+        NativeMethods.INPUT keyboard = new() { type = 1 };
+        keyboard.ki = new() { wVk = 65, wScan = 30, dwFlags = 2 };
+        InputSimulation.MarkInjected(ref keyboard);
+        var key = new InputHook.KeyboardHookStruct { Flags = (int)(WM.LLKHF.INJECTED | WM.LLKHF.UP), DwExtraInfo = keyboard.ki.dwExtraInfo };
+        Check(keyboard.ki.wVk == 65 && keyboard.ki.wScan == 30 && keyboard.ki.dwFlags == 2);
+        Check(InputHook.IsOwnKeyInput(key));
+        key.DwExtraInfo = 7;
+        Check(!InputHook.IsOwnKeyInput(key));
+
+        InputHook.ExpectWinRtMove();
+        hook.DwExtraInfo = 0;
+        Check(!InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE)); // Physical motion.
+        hook.Flags = 1;
+        Check(!InputHook.IsOwnMouseInput(hook, WM.WM_LBUTTONDOWN));
+        Check(InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
+        Check(!InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE)); // One echo only.
+        InputHook.ExpectWinRtMove();
+        InputHook.CancelWinRtMove();
+        Check(!InputHook.IsOwnMouseInput(hook, WM.WM_MOUSEMOVE));
     }
 
     private static void PeerDeduplication()
@@ -173,6 +267,39 @@ internal static partial class Program
         Check(assembler.Complete(5, 1, out _) == null);
     }
 
+    private static void PendingClipboard()
+    {
+        var timeline = new ClipboardTimeline();
+        timeline.Publish("A", 0);
+        var pull = timeline.TakePending(29_999);
+        Check(pull.Source == "A" && timeline.TakePending(29_999) == null);
+        timeline.Publish("B", 30_000);
+        Check(!timeline.TryCommit(pull.Revision));
+        Check(timeline.TakePending(60_000) == null);
+
+        using var lifetime = new CancellationTokenSource();
+        timeline.Publish("A", 60_000, lifetime.Token);
+        lifetime.Cancel();
+        Check(timeline.TakePending(60_001) == null);
+        timeline.Publish("B", 70_000);
+        var old = timeline.Revision;
+        timeline.Publish(); // Local copy supersedes a notification or incoming transfer.
+        Check(timeline.TakePending(70_001) == null && !timeline.TryCommit(old));
+
+        timeline.Publish("C", 80_000);
+        var version = timeline.Revision;
+        int winners = 0;
+        Parallel.For(0, 32, _ =>
+        {
+            if (timeline.TakePending(80_001) is { Source: "C" })
+            {
+                Interlocked.Increment(ref winners);
+            }
+        });
+        Check(winners == 1 && timeline.TryCommit(version) && !timeline.TryCommit(version));
+        Check(timeline.Revision == version + 1);
+    }
+
     private static void ClipboardText()
     {
         string text = "TXT" + new string('中', 512003) + "🙂 end";
@@ -220,14 +347,160 @@ internal static partial class Program
         Check(new SettingsUtils(io).DeserializeSettings<MouseWithoutBordersSettings>(io.Json).Properties.MachineID.Value == 321);
     }
 
+    private static void FailedSettingsWriter()
+    {
+        var io = new MemorySettings { FailWrite = true };
+        var original = new MouseWithoutBordersSettings();
+        var replacement = new MouseWithoutBordersSettings();
+        var key = Encryption.MyKey;
+        try
+        {
+            original.Properties.SecurityKey.Value = replacement.Properties.SecurityKey.Value = Encryption.MyKey = "fixture";
+            replacement.Properties.MoveMouseRelatively = !original.Properties.MoveMouseRelatively;
+            var settings = new AppSettings(new SettingsUtils(io), original, new PassthroughPairingKeyCodec());
+            try
+            {
+                settings.SaveSettings(synchronous: true);
+                throw new InvalidOperationException("Expected fake settings write to fail");
+            }
+            catch (NotSupportedException)
+            {
+                // A terminal provider failure must not suppress future reloads.
+            }
+
+            io.Json = replacement.ToSnapshotJson();
+            settings.UpdateSettingsFromJson();
+            Check(settings.MoveMouseRelatively == replacement.Properties.MoveMouseRelatively);
+            io.FailWrite = false;
+            io.Release.Set();
+            settings.SaveSettings(synchronous: true);
+            Check(new SettingsUtils(io).DeserializeSettings<MouseWithoutBordersSettings>(io.Json)
+                .Properties.MoveMouseRelatively == replacement.Properties.MoveMouseRelatively);
+        }
+        finally
+        {
+            Encryption.MyKey = key;
+        }
+    }
+
+    private static void MatrixPublication()
+    {
+        using var capture = new Capture(pause: false);
+        var settings = new AppSettings(new SettingsUtils(new MemorySettings()),
+            new MouseWithoutBordersSettings(), new PassthroughPairingKeyCodec()) { PauseInstantSaving = true };
+        string[] old = ["A", "B", "", ""];
+        string[] next = ["B", "", "C", "A"];
+        settings.SetMachineMatrix(old, oneRow: true, wrap: false);
+        var initial = settings.Input;
+        var type = PackageType.Matrix | PackageType.MatrixSwapFlag | PackageType.MatrixTwoRowFlag;
+        var packets = next.Select((name, i) => new DATA
+        {
+            Id = i + 1, Src = (ID)(i + 1), Des = ID.ALL, MachineName = name, Type = type,
+        }.Packet).ToArray();
+        capture.Writer.EnqueueMatrix(packets);
+        capture.Flush();
+        Check(capture.Packets.Count == 4);
+        var receiver = new MatrixAssembler();
+        var second = new MatrixAssembler();
+        for (int i = 0; i < 4; i++)
+        {
+            var data = new DATA { Packet = capture.Packets[i] };
+            Check(data.Type == type && (uint)data.Src == i + 1 && data.MachineName == next[i]);
+            if (i != 1)
+            {
+                Check(second.Append(data) == null, "Incomplete matrix accepted");
+            }
+
+            var names = receiver.Append(data);
+            if (i != 3)
+            {
+                Check(names == null && settings.Input == initial);
+            }
+            else
+            {
+                Check(names.SequenceEqual(next));
+                settings.SetMachineMatrix(names, oneRow: false, wrap: true);
+                names[0] = "X";
+            }
+        }
+
+        Check(initial.Matrix.SequenceEqual(old) && initial.MatrixOneRow && !initial.MatrixCircle);
+        var published = settings.Input;
+        Check(published.Matrix.SequenceEqual(next) && !published.MatrixOneRow && published.MatrixCircle);
+        Check(published.Machines.Contains("c") && !published.Machines.Contains("X"));
+    }
+
+    private static void ReloadSettings()
+    {
+        var model = new MouseWithoutBordersSettings();
+        var next = new MouseWithoutBordersSettings();
+        var previousKey = Encryption.MyKey;
+        try
+        {
+            model.Properties.SecurityKey.Value = next.Properties.SecurityKey.Value = Encryption.MyKey = "fixture";
+            model.Properties.DrawMouseCursor = true;
+            model.Properties.MachineID.Value = 123;
+            model.Properties.ReplaceMachineMatrixString(["A", "B"]);
+            var settings = new AppSettings(new SettingsUtils(new MemorySettings()), model, new PassthroughPairingKeyCodec());
+            var before = settings.Input;
+            next.Properties.DrawMouseCursor = false;
+            next.Properties.MachineID.Value = 321;
+            next.Properties.ReplaceMachineMatrixString(["B", "C"]);
+            next.Properties.WrapMouse = !before.MatrixCircle;
+            next.Properties.MoveMouseRelatively = !before.MoveMouseRelatively;
+            next.Properties.TransferFile = !before.TransferFile;
+
+            List<string> effects = [];
+            void Reload(long seq, InputSettings expected) =>
+                settings.ApplyLoadedSettings(next, () => effects.Add("hide"), () =>
+                {
+                    // A callback taking the settings lock on a different thread must not deadlock.
+                    var read = Task.Factory.StartNew(() => settings.ThemeMode, TaskCreationOptions.LongRunning);
+                    Check(read.Wait(1500), "Reload held the settings lock across UI effects");
+                    Check(settings.Input.Machines.Contains("c") && !settings.DrawMouse);
+                    effects.Add("invalidate");
+                }, () => effects.Add("broadcast"), () => effects.Add("save"), "fixture", seq, expected);
+
+            settings.PauseInstantSaving = true;
+            settings.HideMouse = !before.HideMouse;
+            settings.PauseInstantSaving = false;
+            var edited = settings.Input;
+            Reload(0, before);
+            Reload(1, edited);
+            Check(effects.Count == 0 && settings.MachineId == 123 && settings.Input == edited);
+
+            Reload(0, edited);
+            Check(effects.SequenceEqual(["hide", "invalidate", "broadcast", "save"]));
+            // Reload can also carry a persisted desktop destination in the ID field.
+            Check(settings.MachineId == 123 && settings.MatrixCircle != before.MatrixCircle);
+            settings.PauseInstantSaving = true;
+            settings.MachineId = 901;
+            Check(settings.MachineId == 901);
+            Check(settings.MoveMouseRelatively != before.MoveMouseRelatively && settings.TransferFile != before.TransferFile);
+            Check(before.DrawMouse && before.Machines.Contains("a") && !before.Machines.Contains("C"));
+            next.Properties.MachineMatrixString[1] = "A";
+            Check(settings.Input.Machines.Contains("C"), "A published matrix retained a mutable list");
+        }
+        finally
+        {
+            Encryption.MyKey = previousKey;
+        }
+    }
+
     private sealed class MemorySettings : IIOProvider
     {
         internal readonly ManualResetEventSlim Entered = new();
         internal readonly ManualResetEventSlim Release = new();
         internal string Json;
+        internal bool FailWrite;
 
         public void WriteAllText(string path, string content)
         {
+            if (FailWrite)
+            {
+                throw new NotSupportedException("Fake provider failure");
+            }
+
             Entered.Set();
             Check(Release.Wait(10000));
             Json = content;

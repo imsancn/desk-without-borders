@@ -1,8 +1,8 @@
-# 客户端下载文件时鼠标严重延迟 — 优化技术方案（待 Codex 交叉评审）
+# 客户端下载文件时鼠标严重延迟 — 优化技术方案
 
-> **文档状态**：Draft v1.0（已通过首轮内部设计审查，未改代码，待 Codex 进行交叉架构与代码评审）
-> **基线提交**：`4d90184`（`fix: keep mouse cursor at exit edge on machine switch using Raw Input`）及其当前工作区未提交变更
-> **范围说明**：本方案只覆盖技术设计与验证计划，不涉及业务代码改动；所有源码路径均使用仓库相对路径，行号已对照当前工作区核验。
+> **进展**　已完成[交叉评审](mouse-latency-optimization-review.md)及本机实施验证。当前默认策略、压测结果和待验证的双机场景见[实施记录](mouse-latency-implementation.md)。
+>
+> 以下保留 Draft v1.0 原始设计。基线提交为 `4d90184`（`fix: keep mouse cursor at exit edge on machine switch using Raw Input`）及当时工作区未提交变更。路径和行号对应原稿，不代表当前实现。
 
 ---
 

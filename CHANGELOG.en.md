@@ -1,0 +1,63 @@
+# Desk without Borders (DWB / 桌无界) Changelog
+
+**Language:** [简体中文](CHANGELOG.md) | **English** · [Back to README](README.en.md)
+
+---
+
+## v1.5.0
+
+1. **Cross-screen input** — Each connection has its own outgoing queue. Screen switches send the switch notification before the initial pointer position. On disconnect, DWB releases only keys and mouse buttons pressed through that connection.
+2. **Clipboard and file transfers** — DWB assembles text and images per connection before writing them to the clipboard. Bulk transfers adjust their sending rate during keyboard and mouse activity.
+3. **Performance diagnostics** — Copy Snapshot in Settings now reports latency percentiles for input handling, queuing, writing and receiving.
+4. **Bilingual interface** — Added translations for the remaining tooltips and error dialogs.
+
+---
+
+## v1.4.0
+
+1. **Bilingual UI & English documentation**: Added a live language switcher with persisted `Language` setting (`System` / Simplified Chinese / English) and added `README.en.md` (bundled in release packages).
+2. **Low-latency input pipeline**: Introduced `OutboundInputDispatcher`, `PeerSession`, and `ClipboardAssembler` to reduce cross-screen mouse movement latency and jitter.
+3. **Diagnostics, debug overlay & built-in log viewer**: Added `DebugMode`, real-time performance metrics and charts (`PerformanceDiagnostics` / `FluentPerfChart`), desktop debug overlay (`FrmDebugOverlay`), built-in log viewer (`LogViewerService`), and `FluentToast` / `FluentToolTip` components.
+4. **Unit tests**: Added `tests/MouseWithoutBorders.UnitTests` covering core modules.
+
+---
+
+## v1.3.0
+
+1. **Relicensed to GPL-3.0**: Switched the project and its derivative modifications to **GNU GPL v3.0**, adding [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) (bundled in release packages) to preserve upstream Microsoft and NuGet MIT license notices.
+2. **UI & tray status polish**: Removed redundant pairing buttons, elevated banner, and dead tray items; added live per-machine connection status dots to the tray hover tooltip with safe 63-character truncation.
+3. **Documentation previews**: Added sanitized preview screenshots of Light/Dark main windows, the IP-initiated pairing wizard, and the 6-digit verification code confirmation dialog.
+
+---
+
+## v1.2.1
+
+1. **Connection & reconnect reliability**: Avoided blocking reverse DNS lookups when accepting connections, auto-recorded usable LAN IPv4 addresses into IP mappings, prevented duplicate concurrent connect/resolve attempts per peer, and fixed subnet check and disconnect detection logic.
+2. **Settings persistence**: Added synchronous writes for critical pairing/setting changes, waited for pending saves on exit (`FlushPendingSaves`), and skipped redundant writes for unchanged values.
+
+---
+
+## v1.2.0
+
+1. **Chinese brand name**: Updated product display name to **桌无界 (Desk without Borders)** while keeping `DWB` identifiers for full compatibility.
+2. **Windows 11 Fluent Design overhaul**: Added a custom Fluent control library and redesigned the settings window, setup wizard, pairing confirmation dialog, machine matrix cards, About dialog, and tray menu.
+3. **Light / Dark / System theming**: Added a theme engine and persisted `ThemeMode` setting (defaults to `System`) with hot reload and DWM immersive titlebars.
+4. **New branding & icons**: Replaced app and tray connection status icons.
+
+---
+
+## v1.1.0
+
+1. **IP-initiated pairing with 6-digit verification code**: Reuses port `15101` with an ephemeral `ECDH P-256 + HKDF-SHA256 + AES-256-GCM` channel to sync pairing keys, IP mappings, and the machine matrix after confirmation.
+2. **Integrated wizard flow**: Settings and tray IP pairing entries reuse the setup wizard while preserving existing paired machines and connections; manual key pairing remains available.
+3. **Shorter package names & uninstall script**: Renamed release archives to `DWB-v1.1.0-x64-lite.zip` / `DWB-v1.1.0-x64-full.zip` and bundled `uninstall.ps1`.
+
+---
+
+## v1.0.0
+
+1. **Rebrand & first standalone release**: Renamed to **DWB (Desk without Borders)** as `v1.0.0`.
+2. **Binary & service rename**: Renamed outputs to `DWB.exe`, `DWBHelper.exe`, `DWBService.exe`, and optional Windows service to `DWB.Service`.
+3. **Config & log relocation**: Moved data to `%LOCALAPPDATA%\DWB\` (desktop transfers default to `Desktop\DWB\`) with automatic one-time migration from `%LOCALAPPDATA%\MouseWithoutBorders\settings.json`.
+4. **Raw Input edge-cursor fix**: Kept the cursor at the exit edge during machine switches.
+5. **Versioned archive naming**: Embedded version numbers directly in release folder and `.zip` names.

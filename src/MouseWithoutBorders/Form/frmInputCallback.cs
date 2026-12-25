@@ -162,7 +162,8 @@ namespace MouseWithoutBorders
                 return;
             }
 
-            if ((raw->mouse.usFlags & NativeMethods.MOUSE_MOVE_ABSOLUTE) != 0)
+            if ((raw->mouse.usFlags & NativeMethods.MOUSE_MOVE_ABSOLUTE) != 0 ||
+                raw->mouse.ulExtraInformation == InputSimulation.InjectionMarker)
             {
                 return;
             }

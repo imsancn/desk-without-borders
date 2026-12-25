@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace MouseWithoutBorders.Core;
 
@@ -8,13 +9,25 @@ namespace MouseWithoutBorders.Core;
 // packet.Src as the session key: some drag/drop commands use it as a target.
 internal sealed class PeerSession
 {
-    private long interrupted = -1;
     private long lastInput = -1000;
+    private long lastSwitchRequest = -1000;
     private long lastDelay = -1000;
+    private Task pendingClipboard;
 
-    internal bool CanSendInput(long generation) => Volatile.Read(ref interrupted) != generation;
+    internal void TrackClipboardWrite(Task write) => Volatile.Write(ref pendingClipboard, write);
 
-    internal void Interrupt(long generation) => Volatile.Write(ref interrupted, generation);
+    // A clipboard End precedes the V/Insert down on the wire, but the STA
+    // write can still be pending. Wait at most once, outside all locks, on
+    // this peer's reader only. A busy desktop must not stall it indefinitely.
+    internal bool WaitForPaste() =>
+        Interlocked.Exchange(ref pendingClipboard, null)?.Wait(250) ?? true;
+
+    internal bool TryRequestSwitch(long now)
+    {
+        long previous = Volatile.Read(ref lastSwitchRequest);
+        return now - previous >= ScreenNavigation.SwitchDelayMs &&
+            Interlocked.CompareExchange(ref lastSwitchRequest, now, previous) == previous;
+    }
 
     internal void MarkInput() => Volatile.Write(ref lastInput, Environment.TickCount64);
 

@@ -76,6 +76,12 @@ internal sealed class PeerMetricSnapshot
 
     internal double SendMaxMs { get; init; }
 
+    internal LatencySnapshot QueueLatency { get; init; }
+
+    internal LatencySnapshot WriteLatency { get; init; }
+
+    internal LatencySnapshot ReceiveLatency { get; init; }
+
     internal int SendBufferBytes { get; init; }
 
     internal int ReceiveBufferBytes { get; init; }
@@ -119,7 +125,7 @@ internal sealed class PerformanceSnapshot
 
     internal int MaxRxBacklogFrames => MaxRxBacklogBytes / PerformanceDiagnostics.WireFrameBytes;
 
-    internal double SendLockWaitMaxMs { get; init; }
+    internal double SendQueueWaitMaxMs { get; init; }
 
     internal double SendAvgMs { get; init; }
 
@@ -130,6 +136,10 @@ internal sealed class PerformanceSnapshot
     internal long SlowSend20ms { get; init; }
 
     internal long SendErrors { get; init; }
+
+    internal LatencySnapshot HookLatency { get; init; }
+
+    internal LatencySnapshot RawLatency { get; init; }
 
     internal double HookAvgMs { get; init; }
 
@@ -169,7 +179,18 @@ internal sealed class PerformanceSnapshot
 
     internal string FormatDiagnosticReport()
     {
-        var sb = new StringBuilder(1024);
+        var sb = new StringBuilder(2048);
+        void AppendLatency(string label, LatencySnapshot data)
+        {
+            if (data.Count > 0)
+            {
+                sb.AppendLine(Loc.F(
+                    "    {0}  最近 {1} 次 | p50/p95/p99/峰值 {2:F3}/{3:F3}/{4:F3}/{5:F3} ms | >1 ms {6} 次",
+                    "    {0}  last {1} | p50/p95/p99/max {2:F3}/{3:F3}/{4:F3}/{5:F3} ms | >1 ms {6}",
+                    label, data.Count, data.P50, data.P95, data.P99, data.Max, data.OverOneMs));
+            }
+        }
+
         sb.AppendLine("========================================");
         sb.AppendLine(Loc.F("桌无界 性能诊断快照 ({0:yyyy-MM-dd HH:mm:ss})", "Desk without Borders Performance Snapshot ({0:yyyy-MM-dd HH:mm:ss})", CapturedAtLocal));
         sb.AppendLine("========================================");
@@ -189,13 +210,13 @@ internal sealed class PerformanceSnapshot
         }
 
         sb.AppendLine(Loc.F(
-            "接收堆积 (RX):  当前 {0} 帧 ({1} B) | 峰值 {2} 帧 ({3} B) | 锁等待峰值 {4:F2} ms",
-            "RX Backlog:     cur {0} frames ({1} B) | peak {2} frames ({3} B) | lock wait peak {4:F2} ms",
+            "接收堆积 (RX):  当前 {0} 帧 ({1} B) | 峰值 {2} 帧 ({3} B) | 发送排队峰值 {4:F2} ms",
+            "RX Backlog:     cur {0} frames ({1} B) | peak {2} frames ({3} B) | TX queue wait peak {4:F2} ms",
             RxBacklogFrames,
             RxBacklogBytes,
             MaxRxBacklogFrames,
             MaxRxBacklogBytes,
-            SendLockWaitMaxMs));
+            SendQueueWaitMaxMs));
         sb.AppendLine(Loc.F(
             "发送耗时 (TX):  均值 {0:F2} ms | 峰值 {1:F2} ms | 慢包>=5ms: {2} | >=20ms: {3} | 发送错误: {4}",
             "TX Latency:     avg {0:F2} ms | peak {1:F2} ms | slow>=5ms: {2} | >=20ms: {3} | errors: {4}",
@@ -210,6 +231,8 @@ internal sealed class PerformanceSnapshot
             HookAvgMs,
             HookMaxMs,
             UsingHookFallback ? Loc.T("钩子回退", "Hook Fallback") : Loc.T("Raw Input 正常", "Raw Input OK")));
+        AppendLatency(Loc.T("低级鼠标钩子", "Low-level mouse hook"), HookLatency);
+        AppendLatency("Raw Input", RawLatency);
         sb.AppendLine(Loc.F(
             "收发速率:       TX {0}/s (鼠标 {1}, 键盘 {2}) | RX {3}/s (鼠标 {4}, 键盘 {5}) | 去重 {6}/s | 无效包 {7}",
             "Throughput:     TX {0}/s (mouse {1}, key {2}) | RX {3}/s (mouse {4}, key {5}) | dup {6}/s | invalid {7}",
@@ -252,6 +275,9 @@ internal sealed class PerformanceSnapshot
                     peer.SendMaxMs,
                     peer.SendBufferBytes / 1024,
                     peer.ReceiveBufferBytes / 1024));
+                AppendLatency(Loc.T("输入排队", "Input queue"), peer.QueueLatency);
+                AppendLatency(Loc.T("输入写入", "Input write"), peer.WriteLatency);
+                AppendLatency(Loc.T("接收处理", "Received input handling"), peer.ReceiveLatency);
             }
         }
 
@@ -280,13 +306,15 @@ internal static class PerformanceDiagnostics
     private static long _sendCount;
     private static long _sendTicksSum;
     private static long _sendTicksMax;
-    private static long _lockWaitTicksMax;
+    private static long _queueWaitTicksMax;
     private static long _slowSend5ms;
     private static long _slowSend20ms;
     private static long _sendErrors;
 
     private static long _rxBacklogMaxBytes;
 
+    private static readonly LatencyWindow HookLatency = new();
+    private static readonly LatencyWindow RawLatency = new();
     private static long _hookCount;
     private static long _hookTicksSum;
     private static long _hookTicksMax;
@@ -312,6 +340,7 @@ internal static class PerformanceDiagnostics
 
         CancellationTokenSource toStop = null;
         CancellationTokenSource toStart = null;
+        CancellationToken token = default;
 
         lock (LifecycleLock)
         {
@@ -334,6 +363,7 @@ internal static class PerformanceDiagnostics
 
                 toStart = new CancellationTokenSource();
                 _samplerCts = toStart;
+                token = toStart.Token;
             }
             else
             {
@@ -358,7 +388,7 @@ internal static class PerformanceDiagnostics
 
         if (toStart != null)
         {
-            _ = Task.Run(() => SamplerLoopAsync(toStart.Token));
+            _ = Task.Run(() => SamplerLoopAsync(token));
         }
     }
 
@@ -383,11 +413,13 @@ internal static class PerformanceDiagnostics
         Interlocked.Exchange(ref _sendCount, 0);
         Interlocked.Exchange(ref _sendTicksSum, 0);
         Interlocked.Exchange(ref _sendTicksMax, 0);
-        Interlocked.Exchange(ref _lockWaitTicksMax, 0);
+        Interlocked.Exchange(ref _queueWaitTicksMax, 0);
         Interlocked.Exchange(ref _slowSend5ms, 0);
         Interlocked.Exchange(ref _slowSend20ms, 0);
         Interlocked.Exchange(ref _sendErrors, 0);
         Interlocked.Exchange(ref _rxBacklogMaxBytes, 0);
+        HookLatency.Reset();
+        RawLatency.Reset();
         Interlocked.Exchange(ref _hookCount, 0);
         Interlocked.Exchange(ref _hookTicksSum, 0);
         Interlocked.Exchange(ref _hookTicksMax, 0);
@@ -403,7 +435,7 @@ internal static class PerformanceDiagnostics
         }
     }
 
-    internal static void RecordTcpSend(string machineName, long elapsedTicks, long lockWaitTicks, bool success)
+    internal static void RecordTcpSend(string machineName, long elapsedTicks, long queueWaitTicks, bool success, bool input)
     {
         if (!_enabled)
         {
@@ -415,15 +447,15 @@ internal static class PerformanceDiagnostics
             elapsedTicks = 0;
         }
 
-        if (lockWaitTicks < 0)
+        if (queueWaitTicks < 0)
         {
-            lockWaitTicks = 0;
+            queueWaitTicks = 0;
         }
 
         Interlocked.Increment(ref _sendCount);
         Interlocked.Add(ref _sendTicksSum, elapsedTicks);
         UpdateMax(ref _sendTicksMax, elapsedTicks);
-        UpdateMax(ref _lockWaitTicksMax, lockWaitTicks);
+        UpdateMax(ref _queueWaitTicksMax, queueWaitTicks);
 
         double elapsedMs = TicksToMs(elapsedTicks);
         if (elapsedMs >= 20.0)
@@ -445,6 +477,11 @@ internal static class PerformanceDiagnostics
         {
             PeerAccumulator acc = PeerStats.GetOrAdd(machineName.Trim(), static _ => new PeerAccumulator());
             UpdateMax(ref acc.SendTicksMax, elapsedTicks);
+            if (input)
+            {
+                acc.QueueLatency.Record(queueWaitTicks);
+                acc.WriteLatency.Record(elapsedTicks);
+            }
         }
     }
 
@@ -463,6 +500,22 @@ internal static class PerformanceDiagnostics
         }
     }
 
+    internal static void RecordReceivedInput(string machineName, long elapsedTicks)
+    {
+        if (_enabled && !string.IsNullOrWhiteSpace(machineName))
+        {
+            PeerStats.GetOrAdd(machineName.Trim(), static _ => new PeerAccumulator()).ReceiveLatency.Record(elapsedTicks);
+        }
+    }
+
+    internal static void RecordRawCallback(long elapsedTicks)
+    {
+        if (_enabled)
+        {
+            RawLatency.Record(elapsedTicks);
+        }
+    }
+
     internal static void RecordHookCallback(long elapsedTicks)
     {
         if (!_enabled)
@@ -475,6 +528,7 @@ internal static class PerformanceDiagnostics
             elapsedTicks = 0;
         }
 
+        HookLatency.Record(elapsedTicks);
         Interlocked.Increment(ref _hookCount);
         Interlocked.Add(ref _hookTicksSum, elapsedTicks);
         UpdateMax(ref _hookTicksMax, elapsedTicks);
@@ -515,60 +569,60 @@ internal static class PerformanceDiagnostics
         SocketStuff sk = Common.Sk;
         if (sk != null)
         {
+            TcpSk[] sockets;
             lock (sk.TcpSocketsLock)
             {
-                if (sk.TcpSockets != null)
+                sockets = sk.TcpSockets?.ToArray() ?? [];
+            }
+
+            foreach (TcpSk t in sockets)
+            {
+                if (t == null || t.IsRetired || t.Status != SocketStatus.Connected || string.IsNullOrWhiteSpace(t.MachineName))
                 {
-                    foreach (TcpSk t in sk.TcpSockets)
+                    continue;
+                }
+
+                string name = t.MachineName.Trim();
+                if (!peerSamples.TryGetValue(name, out SocketGroupSample group))
+                {
+                    group = new SocketGroupSample { MachineName = name };
+                    peerSamples[name] = group;
+                }
+
+                group.ConnectionCount++;
+                if (t.IsClient)
+                {
+                    group.ClientConnected = true;
+                }
+                else
+                {
+                    group.ServerConnected = true;
+                }
+
+                IPAddress addr = t.Address;
+                int available = 0;
+                int sendBuf = 0;
+                int recvBuf = 0;
+                try
+                {
+                    var sock = t.BackingSocket;
+                    if (sock != null)
                     {
-                        if (t == null || t.IsRetired || t.Status != SocketStatus.Connected || string.IsNullOrWhiteSpace(t.MachineName))
-                        {
-                            continue;
-                        }
-
-                        string name = t.MachineName.Trim();
-                        if (!peerSamples.TryGetValue(name, out SocketGroupSample group))
-                        {
-                            group = new SocketGroupSample { MachineName = name };
-                            peerSamples[name] = group;
-                        }
-
-                        group.ConnectionCount++;
-                        if (t.IsClient)
-                        {
-                            group.ClientConnected = true;
-                        }
-                        else
-                        {
-                            group.ServerConnected = true;
-                        }
-
-                        IPAddress addr = t.Address;
-                        int available = 0;
-                        int sendBuf = 0;
-                        int recvBuf = 0;
-                        try
-                        {
-                            var sock = t.BackingSocket;
-                            if (sock != null)
-                            {
-                                addr ??= (sock.RemoteEndPoint as IPEndPoint)?.Address;
-                                available = sock.Available;
-                                sendBuf = sock.SendBufferSize;
-                                recvBuf = sock.ReceiveBufferSize;
-                            }
-                        }
-                        catch
-                        {
-                            // Socket may close concurrently.
-                        }
-
-                        group.IpAddress ??= SocketStuff.NormalizePeerAddress(addr);
-                        group.RxBacklogBytes += Math.Max(0, available);
-                        group.SendBufferBytes = Math.Max(group.SendBufferBytes, sendBuf);
-                        group.ReceiveBufferBytes = Math.Max(group.ReceiveBufferBytes, recvBuf);
+                        addr ??= (sock.RemoteEndPoint as IPEndPoint)?.Address;
+                        available = sock.Available + t.MessageStream.BufferedBytes + t.Frames.BufferedBytes;
+                        sendBuf = sock.SendBufferSize;
+                        recvBuf = sock.ReceiveBufferSize;
                     }
                 }
+                catch
+                {
+                    // Socket may close concurrently.
+                }
+
+                group.IpAddress ??= SocketStuff.NormalizePeerAddress(addr);
+                group.RxBacklogBytes += Math.Max(0, available);
+                group.SendBufferBytes = Math.Max(group.SendBufferBytes, sendBuf);
+                group.ReceiveBufferBytes = Math.Max(group.ReceiveBufferBytes, recvBuf);
             }
         }
 
@@ -643,6 +697,9 @@ internal static class PerformanceDiagnostics
                 RxBacklogFrames = group.RxBacklogBytes / WireFrameBytes,
                 MaxRxBacklogBytes = (int)Math.Min(int.MaxValue, Interlocked.Read(ref acc.MaxRxBacklogBytes)),
                 SendMaxMs = TicksToMs(Interlocked.Read(ref acc.SendTicksMax)),
+                QueueLatency = acc.QueueLatency.Snapshot(),
+                WriteLatency = acc.WriteLatency.Snapshot(),
+                ReceiveLatency = acc.ReceiveLatency.Snapshot(),
                 SendBufferBytes = group.SendBufferBytes,
                 ReceiveBufferBytes = group.ReceiveBufferBytes,
             });
@@ -674,7 +731,7 @@ internal static class PerformanceDiagnostics
         long sendSum = Interlocked.Read(ref _sendTicksSum);
         double sendAvgMs = sendCount > 0 ? TicksToMs(sendSum) / sendCount : 0;
         double sendMaxMs = TicksToMs(Interlocked.Read(ref _sendTicksMax));
-        double lockWaitMaxMs = TicksToMs(Interlocked.Read(ref _lockWaitTicksMax));
+        double queueWaitMaxMs = TicksToMs(Interlocked.Read(ref _queueWaitTicksMax));
 
         long hookCount = Interlocked.Read(ref _hookCount);
         long hookSum = Interlocked.Read(ref _hookTicksSum);
@@ -728,12 +785,14 @@ internal static class PerformanceDiagnostics
             RxBacklogBytes = totalRxBacklog,
             RxBacklogFrames = totalRxFrames,
             MaxRxBacklogBytes = (int)Math.Min(int.MaxValue, Interlocked.Read(ref _rxBacklogMaxBytes)),
-            SendLockWaitMaxMs = lockWaitMaxMs,
+            SendQueueWaitMaxMs = queueWaitMaxMs,
             SendAvgMs = sendAvgMs,
             SendMaxMs = sendMaxMs,
             SlowSend5ms = Interlocked.Read(ref _slowSend5ms),
             SlowSend20ms = Interlocked.Read(ref _slowSend20ms),
             SendErrors = Interlocked.Read(ref _sendErrors),
+            HookLatency = HookLatency.Snapshot(),
+            RawLatency = RawLatency.Snapshot(),
             HookAvgMs = hookAvgMs,
             HookMaxMs = hookMaxMs,
             UsingHookFallback = Common.Hook?.IsUsingHookDeltaFallback ?? false,
@@ -874,6 +933,9 @@ internal static class PerformanceDiagnostics
         private int _consecutiveFailures;
         private int _totalTimeouts;
 
+        internal readonly LatencyWindow QueueLatency = new();
+        internal readonly LatencyWindow WriteLatency = new();
+        internal readonly LatencyWindow ReceiveLatency = new();
         internal long SendTicksMax;
         internal long MaxRxBacklogBytes;
 
@@ -939,6 +1001,9 @@ internal static class PerformanceDiagnostics
 
         internal void ResetPeaks()
         {
+            QueueLatency.Reset();
+            WriteLatency.Reset();
+            ReceiveLatency.Reset();
             Interlocked.Exchange(ref SendTicksMax, 0);
             Interlocked.Exchange(ref MaxRxBacklogBytes, 0);
             lock (_pingLock)

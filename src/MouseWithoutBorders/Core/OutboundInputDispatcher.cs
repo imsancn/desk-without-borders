@@ -24,6 +24,7 @@ internal sealed class OutboundInputDispatcher
     internal delegate void SendFrames(ReadOnlySpan<byte> frames, long queuedTicks);
 
     internal const int Capacity = 256;
+    internal const int MaxQueueAgeMs = 500;
     internal const int MaxInterleaved = 80; // Legacy receivers truncate after 100.
     private const int ReleaseReserve = 32;
     private const int ClipboardBatchSize = 8192;
@@ -54,7 +55,7 @@ internal sealed class OutboundInputDispatcher
         {
             IsBackground = true,
             Name = "DWB message writer",
-            Priority = ThreadPriority.AboveNormal,
+            Priority = LatencyOptions.PrioritizeInput ? ThreadPriority.AboveNormal : ThreadPriority.Normal,
         };
         worker.UnsafeStart();
     }
@@ -67,6 +68,44 @@ internal sealed class OutboundInputDispatcher
 
     internal bool Enqueue(in MessagePacket packet, long generation, MoveKind kind = MoveKind.Absolute)
         => Offer(new Entry(packet, generation, kind, Stopwatch.GetTimestamp()));
+
+    internal bool EnqueueSwitch(MessagePacket anchor, long generation, bool notifyClipboard)
+    {
+        lock (gate)
+        {
+            if (notifyClipboard)
+            {
+                var switched = new MessagePacket
+                {
+                    Src = anchor.Src,
+                    Des = anchor.Des,
+                    Type = PackageType.MachineSwitched,
+                    Id = Interlocked.Increment(ref Package.PackageID),
+                };
+                if (!Enqueue(switched, generation))
+                {
+                    return false;
+                }
+            }
+
+            anchor.Id = Interlocked.Increment(ref Package.PackageID);
+            return Enqueue(anchor, generation, MoveKind.Anchor);
+        }
+    }
+
+    internal void EnqueueMatrix(ReadOnlySpan<MessagePacket> cells)
+    {
+        lock (gate)
+        {
+            foreach (ref readonly var cell in cells)
+            {
+                if (!Enqueue(cell, 0))
+                {
+                    return;
+                }
+            }
+        }
+    }
 
     internal bool EnqueueClipboard(byte[] data, bool image, ID source)
     {
@@ -129,8 +168,16 @@ internal sealed class OutboundInputDispatcher
                 return true;
             }
 
-            if (count < Capacity && (count < Capacity - ReleaseReserve || up || key == 0 && !item.Packet.IsMove))
+            // Control traffic can use surplus space, but never the last slot
+            // needed by a held key. Keep a larger margin for input bursts.
+            int reserve = key == 0 && !item.Packet.IsMove ? pressed.Count : Math.Max(ReleaseReserve, pressed.Count + 1);
+            if (count < Capacity && (up || count < Capacity - reserve))
             {
+                if (item.Packet.Type == PackageType.HideMouse)
+                {
+                    pressed.Clear();
+                }
+
                 if (key != 0)
                 {
                     if (up)
@@ -290,6 +337,20 @@ internal sealed class OutboundInputDispatcher
     private void SendOne(in Entry entry, Span<byte> buffer)
     {
         var packet = entry.Packet;
+        if (IsStopped)
+        {
+            return;
+        }
+
+        // A trickling socket can make progress on every write without ever
+        // hitting the TCP send timeout. Never replay old gestures on recovery.
+        long waited = Stopwatch.GetTimestamp() - entry.QueuedAt;
+        if (packet.Type is PackageType.Mouse or PackageType.Keyboard or PackageType.MachineSwitched &&
+            waited >= Stopwatch.Frequency * MaxQueueAgeMs / 1000)
+        {
+            throw new IOException("Queued input expired; closing the stalled connection.");
+        }
+
         if (entry.Kind == MoveKind.Relative)
         {
             packet.Md.X = EncodeDelta(packet.Md.X);
@@ -298,7 +359,7 @@ internal sealed class OutboundInputDispatcher
 
         Span<byte> frame = buffer[..packet.WriteTo(buffer)];
         SocketStuff.PrepareMessageFrame(frame);
-        send(frame, Stopwatch.GetTimestamp() - entry.QueuedAt);
+        send(frame, waited);
     }
 
     private static int EncodeDelta(int raw) => checked(raw + (raw < 0 ? -Event.MOVE_MOUSE_RELATIVE : Event.MOVE_MOUSE_RELATIVE));

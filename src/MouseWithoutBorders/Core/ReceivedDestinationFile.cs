@@ -24,7 +24,8 @@ internal sealed class ReceivedDestinationFile : IDisposable
         stagingPath = Path.Combine(
             Path.GetDirectoryName(destinationPath) ?? ".",
             $".{Guid.NewGuid():N}.partial");
-        Stream = new FileStream(stagingPath, FileMode.CreateNew);
+        Stream = new FileStream(stagingPath, FileMode.CreateNew, FileAccess.Write,
+            FileShare.None, Common.NETWORK_STREAM_BUF_SIZE, FileOptions.SequentialScan);
     }
 
     internal FileStream Stream { get; }

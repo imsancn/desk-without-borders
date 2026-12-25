@@ -38,6 +38,13 @@ internal sealed class ClipboardAssembler
             return;
         }
 
+        // The last padded fragment can exceed 1 MiB by 32 bytes. Avoid
+        // doubling an otherwise full 1 MiB buffer just for that padding.
+        if (content.Length + FragmentSize > MaxBytes)
+        {
+            content.Capacity = MaxWireBytes;
+        }
+
         lastFragment = now;
         content.Write(MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(in packet, 1))[16..]);
     }

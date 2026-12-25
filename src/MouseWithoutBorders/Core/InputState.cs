@@ -10,6 +10,36 @@ namespace MouseWithoutBorders.Core;
 internal sealed class InputState
 {
     private readonly Dictionary<int, (TcpSk Owner, MessagePacket Release)> held = new();
+    private (TcpSk Owner, int Id, long Generation)? explorerDrag;
+
+    // Explorer needs the original down to remain in effect while the UI asks
+    // the helper for the dragged file. Never defer another peer's button.
+    internal void BeginExplorerDrag(TcpSk source, long generation)
+    {
+        lock (held)
+        {
+            if (generation != 0 && held.TryGetValue(-1, out var press) && press.Owner.Peer == source.Peer)
+            {
+                explorerDrag = (press.Owner, press.Release.Id, generation);
+            }
+        }
+    }
+
+    internal bool EndExplorerDrag(long generation, Func<MessagePacket, bool> inject)
+    {
+        lock (held)
+        {
+            if (explorerDrag == null || !held.TryGetValue(-1, out var press) ||
+                explorerDrag != (press.Owner, press.Release.Id, generation))
+            {
+                return false;
+            }
+
+            explorerDrag = null;
+            held.Remove(-1);
+            return inject(press.Release);
+        }
+    }
 
     internal static int Key(in MessagePacket packet, out bool up)
     {
@@ -47,6 +77,11 @@ internal sealed class InputState
                 return;
             }
 
+            if (key == -1)
+            {
+                explorerDrag = null;
+            }
+
             if (up)
             {
                 held.Remove(key);
@@ -67,18 +102,44 @@ internal sealed class InputState
         }
     }
 
-    internal void Release(TcpSk source, bool wholePeer, Func<MessagePacket, bool> inject)
+    internal Action Release(TcpSk source, bool wholePeer, Func<MessagePacket, bool> inject)
     {
+        Action expireDrag = null;
         lock (held)
         {
             foreach (var (key, press) in held)
             {
-                if (press.Owner == source || (wholePeer && press.Owner.Peer == source.Peer))
+                if (press.Owner != source && (!wholePeer || press.Owner.Peer != source.Peer))
                 {
-                    held.Remove(key);
-                    inject(press.Release);
+                    continue;
                 }
+
+                if (key == -1)
+                {
+                    if (wholePeer && explorerDrag is { } expected &&
+                        (expected.Owner, expected.Id) == (press.Owner, press.Release.Id))
+                    {
+                        expireDrag = () =>
+                        {
+                            lock (held)
+                            {
+                                if (explorerDrag == expected)
+                                {
+                                    EndExplorerDrag(expected.Generation, inject);
+                                }
+                            }
+                        };
+                        continue;
+                    }
+
+                    explorerDrag = null;
+                }
+
+                held.Remove(key);
+                inject(press.Release);
             }
         }
+
+        return expireDrag;
     }
 }

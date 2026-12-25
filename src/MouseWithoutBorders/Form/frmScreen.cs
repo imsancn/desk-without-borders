@@ -467,7 +467,6 @@ namespace MouseWithoutBorders
                             Common.GetMachineName();
                             Logger.LogDebug("Network change triggered socket reopen.");
                             Common.ReopenSockets(false);
-                            MachineStuff.NewDesMachineID = Common.DesMachineID = Common.MachineID;
                         }
                         else if (Common.Sk != null && !Setting.Values.FirstRun && !SocketStuff.InvalidKeyFound && count > 0 && count % 150 == 0 && Common.HasDisconnectedConfiguredPeers())
                         {
@@ -578,13 +577,14 @@ namespace MouseWithoutBorders
                     {
                         Logger.LogStatistics();
 
-                        // Need to review this code on why it is needed (moved from MoveToMyNeighbourIfNeeded(...))
-                        for (int i = 0; i < MachineStuff.MachineMatrix.Length; i++)
+                        // Publish the repaired layout through the same snapshot as a UI edit.
+                        string[] matrix = MachineStuff.MachineMatrix;
+                        int empty = Array.FindIndex(matrix, string.IsNullOrEmpty);
+                        if (empty >= 0 && !MachineStuff.InMachineMatrix(Common.MachineName))
                         {
-                            if (string.IsNullOrEmpty(MachineStuff.MachineMatrix[i]) && !MachineStuff.InMachineMatrix(Common.MachineName))
-                            {
-                                MachineStuff.MachineMatrix[i] = Common.MachineName;
-                            }
+                            var updated = (string[])matrix.Clone();
+                            updated[empty] = Common.MachineName;
+                            MachineStuff.MachineMatrix = updated;
                         }
 
                         if (count % 600 == 0 && Common.Sk != null)
@@ -983,7 +983,36 @@ namespace MouseWithoutBorders
             });
         }
 
-        // private bool checkClipboard = false;
+        internal void UpdateDropOverlay(bool visible)
+        {
+            if (!visible)
+            {
+                Helper.MainFormDot();
+                if (Cursor != dotCur)
+                {
+                    Cursor = dotCur;
+                }
+
+                return;
+            }
+
+            Point p = default;
+            _ = NativeMethods.GetCursorPos(ref p);
+            const int size = 70;
+            SetBounds(p.X - (size / 3), p.Y - (size / 3), size, size);
+            if (Cursor != dropCur)
+            {
+                Cursor = dropCur;
+            }
+
+            if (!Visible || BackColor != Color.White || Opacity != 0.15)
+            {
+                BackColor = Color.White;
+                Opacity = 0.15;
+                Show();
+            }
+        }
+
         protected override void WndProc(ref Message m)
         {
             const int WM_ENDSESSION = 0x0016;
@@ -1025,62 +1054,15 @@ namespace MouseWithoutBorders
                 */
 
                 case NativeMethods.WM_SHOW_DRAG_DROP:
-                    Point p = default;
-                    _ = NativeMethods.GetCursorPos(ref p);
-                    Width = 70;
-                    Height = 70;
-                    Left = p.X - (Width / 3);
-                    Top = p.Y - (Height / 3);
-                    BackColor = Color.White;
-                    Opacity = 0.15;
-                    if (Cursor != dropCur)
-                    {
-                        Cursor = dropCur;
-                    }
-
-                    Show();
+                    UpdateDropOverlay(true);
                     break;
 
                 case NativeMethods.WM_HIDE_DRAG_DROP:
-                    Helper.MainFormDot();
-
-                    /*
-                    this.Width = 1;
-                    this.Height = 1;
-                    this.Left = 0;
-                    this.Top = 0;
-                    //this.Hide();
-                    //Common.MainFormVisible = false;
-                     * */
-
-                    if (Cursor != dotCur)
-                    {
-                        Cursor = dotCur;
-                    }
-
+                    UpdateDropOverlay(false);
                     break;
 
                 case NativeMethods.WM_HIDE_DD_HELPER:
-                    Helper.MainForm3Pixels();
-                    Common.MMSleep(0.2);
-                    if (m.WParam.ToInt32() == 1)
-                    {
-                        InputSimulation.MouseUp(); // A file is being dragged
-                    }
-
-                    IntPtr h = (IntPtr)NativeMethods.FindWindow(null, Helper.HELPER_FORM_TEXT);
-
-                    if (h.ToInt32() > 0)
-                    {
-                        Logger.LogDebug("Hide Mouse Without Borders Helper.");
-
-                        // Common.ShowWindow(h, 1);
-                        _ = NativeMethods.ShowWindow(h, 0);
-
-                        // Common.SetWindowPos(h, Common.HWND_NOTOPMOST, 10, 10, 50, 50, 0);
-                        // Common.SetWindowPos(h, Common.HWND_TOPMOST, 0, 0, 800, 60, 0);// For debug
-                    }
-
+                    _ = Core.DragDrop.HideHelperAsync(m.LParam.ToInt64(), m.WParam.ToInt32() == 1);
                     break;
 
                 case NativeMethods.WM_CHECK_EXPLORER_DRAG_DROP:

@@ -7,6 +7,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 using Microsoft.PowerToys.Telemetry;
@@ -53,9 +54,15 @@ namespace MouseWithoutBorders.Core;
 internal static class DragDrop
 {
     private static readonly object DragActivationLock = new();
-    private static bool isDragging;
+    private static readonly LatestUiUpdate<bool> DropOverlay = new(visible =>
+        Common.MainForm?.UpdateDropOverlay(visible && IsDropping));
+    private static volatile bool isDragging;
     private static volatile bool mouseDown;
     private static long transientDragValidationGeneration;
+    private static long localPress;
+    private static long helperGeneration;
+
+    internal static long ValidationGeneration => Interlocked.Read(ref transientDragValidationGeneration);
 
     internal static bool IsDragging
     {
@@ -63,8 +70,18 @@ internal static class DragDrop
         set => DragDrop.isDragging = value;
     }
 
-    internal static void DragDropStep01(int wParam)
+    internal static void DragDropStep01(int wParam, bool remote = false)
     {
+        if (wParam == WM.WM_MOUSEMOVE)
+        {
+            return;
+        }
+
+        if (wParam == WM.WM_LBUTTONUP)
+        {
+            Interlocked.Exchange(ref localPress, 0);
+        }
+
         if (!Setting.Values.TransferFile)
         {
             return;
@@ -72,9 +89,9 @@ internal static class DragDrop
 
         if (wParam == WM.WM_LBUTTONDOWN)
         {
-            _ = Interlocked.Exchange(
-                ref transientDragValidationGeneration,
-                Clipboard.BeginTransientDragFileValidation());
+            long generation = Clipboard.BeginTransientDragFileValidation();
+            Interlocked.Exchange(ref localPress, remote ? 0 : generation);
+            Interlocked.Exchange(ref transientDragValidationGeneration, generation);
             MouseDown = true;
             DragMachine = MachineStuff.desMachineID;
             MachineStuff.dropMachineID = ID.NONE;
@@ -132,6 +149,46 @@ internal static class DragDrop
         }
     }
 
+    // Runs on the UI thread. Keep pumping messages during Explorer's delay.
+    // A late helper callback must never release a newer or unrelated button.
+    internal static async Task HideHelperAsync(long generation, bool activated)
+    {
+        if (generation == 0 || generation != helperGeneration)
+        {
+            return;
+        }
+
+        try
+        {
+            Helper.MainForm3Pixels();
+            await Task.Delay(200);
+            if (generation != helperGeneration || Common.MainForm is not { IsDisposed: false })
+            {
+                return;
+            }
+
+            helperGeneration = 0;
+            if (activated && Interlocked.CompareExchange(ref localPress, 0, generation) == generation)
+            {
+                InputSimulation.MouseUp();
+            }
+            else
+            {
+                Receiver.FinishExplorerDrag(generation);
+            }
+
+            IntPtr helper = (IntPtr)NativeMethods.FindWindow(null, Helper.HELPER_FORM_TEXT);
+            if (helper != IntPtr.Zero)
+            {
+                _ = NativeMethods.ShowWindow(helper, 0);
+            }
+        }
+        catch (Exception error)
+        {
+            Logger.Log(error);
+        }
+    }
+
     private static int dragDropStep05ExCalledByIpc;
 
     internal static void DragDropStep04()
@@ -142,9 +199,10 @@ internal static class DragDrop
             if (h.ToInt32() > 0)
             {
                 _ = Interlocked.Exchange(ref dragDropStep05ExCalledByIpc, 0);
+                helperGeneration = ValidationGeneration;
                 _ = Helper.SendMessageToHelper(
                     SharedConst.SET_DRAG_VALIDATION_GENERATION_CMD,
-                    checked((IntPtr)Interlocked.Read(ref transientDragValidationGeneration)),
+                    checked((IntPtr)helperGeneration),
                     IntPtr.Zero);
 
                 Common.MainForm.Hide();
@@ -215,7 +273,7 @@ internal static class DragDrop
             {
                 Clipboard.CancelTransientDragFileValidation(validationGeneration);
                 Logger.LogDebug("DragDropStep05: Drag ended before path validation started.");
-                _ = NativeMethods.PostMessage(Common.MainForm.Handle, NativeMethods.WM_HIDE_DD_HELPER, (IntPtr)0, (IntPtr)0);
+                _ = NativeMethods.PostMessage(Common.MainForm.Handle, NativeMethods.WM_HIDE_DD_HELPER, IntPtr.Zero, checked((IntPtr)validationGeneration));
                 return;
             }
 
@@ -242,21 +300,21 @@ internal static class DragDrop
                 if (activated)
                 {
                     Logger.LogDebug("DragDropStep05: File dragging: " + dragFileName);
-                    _ = NativeMethods.PostMessage(Common.MainForm.Handle, NativeMethods.WM_HIDE_DD_HELPER, (IntPtr)1, (IntPtr)0);
+                    _ = NativeMethods.PostMessage(Common.MainForm.Handle, NativeMethods.WM_HIDE_DD_HELPER, (IntPtr)1, checked((IntPtr)validationGeneration));
                     Logger.LogDebug("DragDropStep05: WM_HIDE_DDHelper sent");
                 }
                 else
                 {
                     lease.Dispose();
                     Logger.LogDebug("DragDropStep05: Drag ended before path validation completed.");
-                    _ = NativeMethods.PostMessage(Common.MainForm.Handle, NativeMethods.WM_HIDE_DD_HELPER, (IntPtr)0, (IntPtr)0);
+                    _ = NativeMethods.PostMessage(Common.MainForm.Handle, NativeMethods.WM_HIDE_DD_HELPER, IntPtr.Zero, checked((IntPtr)validationGeneration));
                 }
             }
             else
             {
                 Clipboard.CancelTransientDragFileValidation(validationGeneration);
                 Logger.Log("DragDropStep05: Rejected non-local or unstable path: [" + dragFileName + "]");
-                _ = NativeMethods.PostMessage(Common.MainForm.Handle, NativeMethods.WM_HIDE_DD_HELPER, (IntPtr)0, (IntPtr)0);
+                _ = NativeMethods.PostMessage(Common.MainForm.Handle, NativeMethods.WM_HIDE_DD_HELPER, IntPtr.Zero, checked((IntPtr)validationGeneration));
             }
         }
         else
@@ -298,11 +356,7 @@ internal static class DragDrop
     {
         if (wParam == WM.WM_MOUSEMOVE && IsDropping)
         {
-            // Show/Move form
-            Common.DoSomethingInUIThread(() =>
-            {
-                _ = NativeMethods.PostMessage(Common.MainForm.Handle, NativeMethods.WM_SHOW_DRAG_DROP, (IntPtr)0, (IntPtr)0);
-            });
+            DropOverlay.Post(Common.MainForm, true);
         }
         else if (wParam == WM.WM_LBUTTONUP)
         {
@@ -335,10 +389,7 @@ internal static class DragDrop
         IsDragging = false;
         Clipboard.LastIDWithClipboardData = ID.NONE;
 
-        Common.DoSomethingInUIThread(() =>
-        {
-            _ = NativeMethods.PostMessage(Common.MainForm.Handle, NativeMethods.WM_HIDE_DRAG_DROP, (IntPtr)0, (IntPtr)0);
-        });
+        DropOverlay.Post(Common.MainForm, false);
 
         PowerToysTelemetry.Log.WriteEvent(new MouseWithoutBorders.Telemetry.MouseWithoutBordersDragAndDropEvent());
         Clipboard.GetRemoteClipboard("desktop");
@@ -362,10 +413,7 @@ internal static class DragDrop
         IsDropping = false;
         Clipboard.LastIDWithClipboardData = ID.NONE;
 
-        Common.DoSomethingInUIThread(() =>
-        {
-            _ = NativeMethods.PostMessage(Common.MainForm.Handle, NativeMethods.WM_HIDE_DRAG_DROP, (IntPtr)0, (IntPtr)0);
-        });
+        DropOverlay.Post(Common.MainForm, false);
     }
 
     private static void SendCheckExplorerDragDrop()
@@ -438,7 +486,7 @@ internal static class DragDrop
         }
     }
 
-    private static bool isDropping;
+    private static volatile bool isDropping;
     private static ID dragMachine;
 
     internal static ID DragMachine

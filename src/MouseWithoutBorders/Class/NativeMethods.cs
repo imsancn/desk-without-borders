@@ -338,7 +338,7 @@ namespace MouseWithoutBorders.Class
         }
 
         [DllImport("user32.dll")]
-        internal static extern bool GetCursorInfo(out CURSORINFO ci);
+        internal static extern bool GetCursorInfo(ref CURSORINFO ci);
 
 #if CUSTOMIZE_LOGON_SCREEN
         [DllImport("kernel32", SetLastError = true)]
@@ -640,15 +640,12 @@ namespace MouseWithoutBorders.Class
         }
 
         [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
-        internal static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+        internal static extern uint SendInput(uint nInputs, in INPUT pInputs, int cbSize);
 
         [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
-        internal static extern uint SendInput64(uint nInputs, INPUT64[] pInputs, int cbSize);
+        internal static extern uint SendInput64(uint nInputs, in INPUT64 pInputs, int cbSize);
 
         internal static bool InjectMouseInputAvailable { get; set; }
-
-        [DllImport("user32.dll", EntryPoint = "GetMessageExtraInfo", SetLastError = true)]
-        internal static extern IntPtr GetMessageExtraInfo();
 
         [DllImport("user32.dll", EntryPoint = "LockWorkStation", SetLastError = true)]
         internal static extern uint LockWorkStation();
