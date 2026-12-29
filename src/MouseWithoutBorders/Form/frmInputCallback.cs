@@ -4,6 +4,7 @@
 
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -162,14 +163,23 @@ namespace MouseWithoutBorders
                 return;
             }
 
-            if ((raw->mouse.usFlags & NativeMethods.MOUSE_MOVE_ABSOLUTE) != 0 ||
+            int dx = raw->mouse.lLastX;
+            int dy = raw->mouse.lLastY;
+            bool isAbsolute = (raw->mouse.usFlags & NativeMethods.MOUSE_MOVE_ABSOLUTE) != 0;
+            bool hasMove = (dx != 0 || dy != 0) && (!isAbsolute || raw->mouse.usButtonFlags == 0);
+            if (hasMove && PollingRateMonitor.IsMeasuring)
+            {
+                bool isPhysical = raw->header.hDevice != IntPtr.Zero &&
+                    raw->mouse.ulExtraInformation != InputSimulation.InjectionMarker;
+                PollingRateMonitor.RecordRawMove(Stopwatch.GetTimestamp(), isPhysical);
+            }
+
+            if (isAbsolute ||
                 raw->mouse.ulExtraInformation == InputSimulation.InjectionMarker)
             {
                 return;
             }
 
-            int dx = raw->mouse.lLastX;
-            int dy = raw->mouse.lLastY;
             if (dx != 0 || dy != 0)
             {
                 Common.Hook?.ProcessRawMouseMove(dx, dy);

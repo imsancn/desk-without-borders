@@ -4,6 +4,14 @@
 
 ---
 
+## v1.7.0
+
+1. **性能监控新增鼠标回报率监测**：新增 `PollingRateMonitor` 与 40×7 点阵分布卡片（`FluentPollingRateCard`），支持 125–8000 Hz 实时读数、自动识别档位、`±10%` 内占比统计、按 `Esc` 快捷停止，同步集成至置顶性能浮窗与诊断快照报告。
+2. **允许局域网 Ping 检测（ICMPv4）设置项**：在“网络与 IP → 网络安全”新增 Windows 防火墙 ICMPv4 入站回显规则开关（`FirewallHelper`），支持多语言规则匹配与自动 UAC 提权，一键解决性能监控显示“ICMP 未响应”的问题。
+3. **单元测试扩展**：新增 `PollingRateMeasurement` 与 `IcmpFirewallRuleMatching` 单元测试。
+
+---
+
 ## v1.6.0
 
 1. **服务模式管理增强**：新增 `ServiceModeManager` 统一管理 `DWB.Service` 安装、启停与交互会话配置路径解析，优化服务进程拉起逻辑以及系统服务/高权限场景下的主题与托盘图标适配。

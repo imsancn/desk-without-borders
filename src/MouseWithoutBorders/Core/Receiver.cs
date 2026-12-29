@@ -519,15 +519,31 @@ internal static class Receiver
                     if (!BulkTransfer.TryStart(nameof(PackageType.ClipboardAsk), owner.ConnectionLifetime, () =>
                     {
                         string remoteMachine = name;
-                        using var client = Clipboard.ConnectToRemoteClipboardSocket(remoteMachine, owner);
+                        using CancellationTokenSource transferCts = action == ClipboardPostAction.Desktop
+                            ? CancellationTokenSource.CreateLinkedTokenSource(owner.ConnectionLifetime)
+                            : null;
+                        CancellationToken effectiveLifetime = transferCts?.Token ?? owner.ConnectionLifetime;
+                        using var client = Clipboard.ConnectToRemoteClipboardSocket(remoteMachine, owner, effectiveLifetime);
                         var socket = client.Client;
-                        using var registration = owner.ConnectionLifetime.Register(static state => ((System.Net.Sockets.Socket)state).Dispose(), socket);
+                        using var registration = effectiveLifetime.Register(static state => ((System.Net.Sockets.Socket)state).Dispose(), socket);
                         bool clientPushData = true;
                         using AuthenticatedStream stream = Clipboard.ShakeHand(ref remoteMachine, socket,
                             isClient: true, ref clientPushData, ref action, owner);
-                        if (stream != null && !owner.ConnectionLifetime.IsCancellationRequested)
+                        if (stream != null && !effectiveLifetime.IsCancellationRequested)
                         {
-                            owner.SendClipboardData(stream, remoteMachine);
+                            Action cancelAction = transferCts != null
+                                ? () =>
+                                {
+                                    try
+                                    {
+                                        transferCts.Cancel();
+                                    }
+                                    catch (ObjectDisposedException)
+                                    {
+                                    }
+                                }
+                                : null;
+                            owner.SendClipboardData(stream, remoteMachine, action, effectiveLifetime, cancelAction);
                         }
                     }))
                     {

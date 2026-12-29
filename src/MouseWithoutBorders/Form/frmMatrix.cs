@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 using Microsoft.PowerToys.Settings.UI.Library;
@@ -160,6 +161,13 @@ namespace MouseWithoutBorders
         private FluentSegmentedControl _segLanguage;
         private Label _lblShareClipboardTitle;
         private Label _lblTransferFileTitle;
+        private Label _lblTransferCachePathTitle;
+        private Label _lblTransferCachePathSub;
+        private FluentTextBox _textBoxTransferCachePath;
+        private FluentButton _buttonBrowseCachePath;
+        private FluentButton _buttonOpenCachePath;
+        private FluentButton _buttonResetCachePath;
+        private Panel _panelTransferCachePathRow;
         private Label _lblBlockScreenSaverTitle;
 
         // Page 3: Hotkeys
@@ -175,8 +183,11 @@ namespace MouseWithoutBorders
         private FluentCard _cardNetworkOptions;
         private FluentToggleSwitch _toggleSameSubNet;
         private FluentToggleSwitch _toggleReverseLookup;
+        private FluentToggleSwitch _toggleAllowIcmpPing;
         private Label _lblSameSubNetTitle;
         private Label _lblReverseLookupTitle;
+        private Label _lblAllowIcmpPingTitle;
+        private bool _updatingIcmpFirewall;
         private FluentCard _cardName2Ip;
         private Label _lblName2IpTitle;
         private FluentTextBox _textBoxName2Ip;
@@ -224,6 +235,8 @@ namespace MouseWithoutBorders
         private Label[] _debugKpiSubs;
         private FluentCard _cardDebugChart;
         private FluentPerfChart _debugChart;
+        private FluentPollingRateCard _pollingRateCard;
+        private System.Windows.Forms.Timer _pollingUiTimer;
         private FluentCard _cardDebugPeers;
         private Panel _debugPeersBody;
         private IReadOnlyList<PeerMetricSnapshot> _debugPeers;
@@ -918,6 +931,11 @@ namespace MouseWithoutBorders
                 _navButtons[i].Selected = i == index;
             }
 
+            if (index != PageIndexDebug)
+            {
+                _pollingUiTimer?.Stop();
+            }
+
             if (index == PageIndexDevices)
             {
                 LayoutDevicesPage();
@@ -933,6 +951,7 @@ namespace MouseWithoutBorders
             else if (index == PageIndexNetwork)
             {
                 LayoutNetworkPage();
+                _ = RefreshIcmpFirewallToggleAsync();
             }
             else if (index == PageIndexLogs)
             {
@@ -1690,6 +1709,118 @@ namespace MouseWithoutBorders
                 (("显示剪贴板与网络状态气泡提示", "Show clipboard & network tips"), ("在托盘区显示剪贴板同步与网络状态通知", "Show tray notifications for clipboard sync and network status"), _toggleClipNetStatus, null),
             });
 
+            // Custom file transfer cache path row inside Clipboard & Files card.
+            int cacheSepY = _cardClipboardGroup.Height - S(8);
+            var cacheSep = new Panel
+            {
+                Location = new Point(S(18), cacheSepY),
+                Size = new Size(S(600), 1),
+            };
+            RegisterThemeBinding(p => cacheSep.BackColor = p.Separator);
+
+            _panelTransferCachePathRow = new Panel
+            {
+                Location = new Point(S(18), cacheSepY + 1),
+                Size = new Size(S(600), S(90)),
+                BackColor = Color.Transparent,
+            };
+
+            _lblTransferCachePathTitle = new Label
+            {
+                Font = ThemePalette.CreateUiFont(9.25f, FontStyle.Regular),
+                AutoSize = true,
+                Location = new Point(0, S(10)),
+                BackColor = Color.Transparent,
+            };
+            BindText(_lblTransferCachePathTitle, "文件传输缓存路径", "File transfer cache path");
+            RegisterThemeBinding(p => _lblTransferCachePathTitle.ForeColor = _lblTransferCachePathTitle.Enabled ? p.Text : p.DisabledText);
+
+            _lblTransferCachePathSub = new Label
+            {
+                Font = ThemePalette.CreateUiFont(7.75f),
+                AutoSize = false,
+                Size = new Size(S(560), S(18)),
+                Location = new Point(0, S(31)),
+                AutoEllipsis = true,
+                BackColor = Color.Transparent,
+            };
+            BindText(
+                _lblTransferCachePathSub,
+                "拖拽文件直接保存至此目录，剪贴板文件缓存于 ClipboardCache 子目录（留空使用默认 桌面\\DWB\\）",
+                "Dragged files save here; clipboard file cache uses ClipboardCache subfolder (empty = Desktop\\DWB\\)");
+            RegisterThemeBinding(p => _lblTransferCachePathSub.ForeColor = p.MutedText);
+
+            _textBoxTransferCachePath = new FluentTextBox
+            {
+                Location = new Point(0, S(54)),
+                Size = new Size(S(320), S(32)),
+                Font = ThemePalette.CreateUiFont(8.75f),
+            };
+            BindPlaceholder(_textBoxTransferCachePath, "默认：桌面\\DWB\\", "Default: Desktop\\DWB\\");
+            _textBoxTransferCachePath.InnerTextBox.Leave += (_, _) =>
+            {
+                if (!loadingUi)
+                {
+                    CommitTransferCachePathFromInput();
+                }
+            };
+            _textBoxTransferCachePath.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    CommitTransferCachePathFromInput();
+                }
+            };
+
+            _buttonBrowseCachePath = new FluentButton
+            {
+                Variant = FluentButtonVariant.Secondary,
+                Size = new Size(S(78), S(32)),
+            };
+            BindText(_buttonBrowseCachePath, "浏览...", "Browse...");
+            _buttonBrowseCachePath.Click += (_, _) => BrowseTransferCachePath();
+
+            _buttonOpenCachePath = new FluentButton
+            {
+                Variant = FluentButtonVariant.Subtle,
+                Size = new Size(S(64), S(32)),
+            };
+            BindText(_buttonOpenCachePath, "打开", "Open");
+            _buttonOpenCachePath.Click += (_, _) => OpenTransferCachePath();
+
+            _buttonResetCachePath = new FluentButton
+            {
+                Variant = FluentButtonVariant.Subtle,
+                Size = new Size(S(64), S(32)),
+            };
+            BindText(_buttonResetCachePath, "默认", "Reset");
+            _buttonResetCachePath.Click += (_, _) => ResetTransferCachePath();
+
+            _panelTransferCachePathRow.Controls.Add(_lblTransferCachePathTitle);
+            _panelTransferCachePathRow.Controls.Add(_lblTransferCachePathSub);
+            _panelTransferCachePathRow.Controls.Add(_textBoxTransferCachePath);
+            _panelTransferCachePathRow.Controls.Add(_buttonBrowseCachePath);
+            _panelTransferCachePathRow.Controls.Add(_buttonOpenCachePath);
+            _panelTransferCachePathRow.Controls.Add(_buttonResetCachePath);
+
+            _cardClipboardGroup.Controls.Add(cacheSep);
+            _cardClipboardGroup.Controls.Add(_panelTransferCachePathRow);
+            _cardClipboardGroup.Height = _panelTransferCachePathRow.Bottom + S(10);
+            _cardClipboardGroup.Resize += (_, _) =>
+            {
+                int innerW = Math.Max(S(240), _cardClipboardGroup.ClientSize.Width - S(36));
+                cacheSep.Width = innerW;
+                _panelTransferCachePathRow.Width = innerW;
+                _lblTransferCachePathSub.Width = innerW;
+
+                int gap = S(6);
+                _buttonResetCachePath.Location = new Point(innerW - _buttonResetCachePath.Width, S(54));
+                _buttonOpenCachePath.Location = new Point(_buttonResetCachePath.Left - gap - _buttonOpenCachePath.Width, S(54));
+                _buttonBrowseCachePath.Location = new Point(_buttonOpenCachePath.Left - gap - _buttonBrowseCachePath.Width, S(54));
+                _textBoxTransferCachePath.Width = Math.Max(S(120), _buttonBrowseCachePath.Left - S(8));
+            };
+
             // Group 3: System & Appearance
             _cardSystemGroup = new FluentCard { CornerRadius = 10f };
             _toggleRunAsAdmin = CreateToggle("启动时自动以管理员身份运行", "Run as administrator on startup", CheckBoxRunAsAdmin_CheckedChanged);
@@ -2020,11 +2151,19 @@ namespace MouseWithoutBorders
                     Setting.Values.ReverseLookup = _toggleReverseLookup.Checked;
                 }
             });
+            _toggleAllowIcmpPing = CreateToggle("允许局域网 Ping 检测（ICMP）", "Allow LAN ping probes (ICMP)", (_, _) =>
+            {
+                if (!loadingUi && !_updatingIcmpFirewall)
+                {
+                    _ = ApplyIcmpFirewallToggleAsync(_toggleAllowIcmpPing.Checked);
+                }
+            });
 
             PopulateSettingsCard(_cardNetworkOptions, ("网络安全", "Network Security"), new ((string, string), (string, string), Control, Action<Label>)[]
             {
                 (("仅限同一子网", "Same subnet only"), ("拒绝来自不同局域网子网的连接请求（跨网段或 VPN 使用时请关闭）", "Reject connections from other subnets (disable for VPN or routed LANs)"), _toggleSameSubNet, lbl => _lblSameSubNetTitle = lbl),
                 (("验证远程计算机 IP 地址", "Validate remote PC IP"), ("通过反向解析校验远程计算机身份是否与 IP 匹配", "Verify remote machine identity against reverse DNS lookup"), _toggleReverseLookup, lbl => _lblReverseLookupTitle = lbl),
+                (("允许局域网 Ping 检测（ICMP）", "Allow LAN ping probes (ICMP)"), ("放行本机 Windows 防火墙 ICMPv4 / ICMPv6 入站回显，供对端检测网络延迟（两端均需开启，需管理员权限）", "Allow inbound ICMPv4 / ICMPv6 echo in Windows Firewall for RTT monitoring (enable on both PCs; requires admin)"), _toggleAllowIcmpPing, lbl => _lblAllowIcmpPingTitle = lbl),
             });
 
             // Group 2: Name2IP mapping
@@ -2181,6 +2320,93 @@ namespace MouseWithoutBorders
             }
 
             _networkStack.Size = new Size(w, y);
+        }
+
+        private async Task RefreshIcmpFirewallToggleAsync()
+        {
+            if (_toggleAllowIcmpPing == null || IsDisposed || _updatingIcmpFirewall)
+            {
+                return;
+            }
+
+            bool? state = await Task.Run(() =>
+                FirewallHelper.TryGetIcmpEchoInboundEnabled(out bool enabled, out _) ? (bool?)enabled : null);
+
+            if (IsDisposed || _toggleAllowIcmpPing == null || _updatingIcmpFirewall || !state.HasValue)
+            {
+                return;
+            }
+
+            _updatingIcmpFirewall = true;
+            try
+            {
+                _toggleAllowIcmpPing.Checked = state.Value;
+            }
+            finally
+            {
+                _updatingIcmpFirewall = false;
+            }
+        }
+
+        private async Task ApplyIcmpFirewallToggleAsync(bool desired)
+        {
+            if (_toggleAllowIcmpPing == null || IsDisposed)
+            {
+                return;
+            }
+
+            _updatingIcmpFirewall = true;
+            _toggleAllowIcmpPing.Enabled = false;
+            try
+            {
+                FirewallOperationResult res = await Task.Run(() => FirewallHelper.SetIcmpEchoInboundEnabled(desired));
+                bool? actual = await Task.Run(() =>
+                    FirewallHelper.TryGetIcmpEchoInboundEnabled(out bool cur, out _) ? (bool?)cur : null);
+
+                if (IsDisposed || _toggleAllowIcmpPing == null)
+                {
+                    return;
+                }
+
+                _toggleAllowIcmpPing.Checked = actual ?? (res.Status == FirewallApplyStatus.Succeeded ? desired : !desired);
+
+                switch (res.Status)
+                {
+                    case FirewallApplyStatus.Succeeded:
+                        ShowTip(
+                            ToolTipIcon.Info,
+                            desired
+                                ? Loc.T("已启用 Windows 防火墙 ICMPv4 / ICMPv6 回显规则（请确认对端电脑也已开启）。", "Windows Firewall ICMPv4 / ICMPv6 echo rules enabled (ensure they are also enabled on remote PCs).")
+                                : Loc.T("已关闭 Windows 防火墙 ICMPv4 / ICMPv6 回显规则。", "Windows Firewall ICMPv4 / ICMPv6 echo rules disabled."),
+                            4000);
+                        break;
+
+                    case FirewallApplyStatus.Canceled:
+                        ShowTip(
+                            ToolTipIcon.Info,
+                            Loc.T("已取消管理员授权，防火墙规则未更改。", "Administrator prompt canceled. Firewall rule unchanged."),
+                            3500);
+                        break;
+
+                    default:
+                        ShowTip(
+                            ToolTipIcon.Error,
+                            string.IsNullOrWhiteSpace(res.ErrorMessage)
+                                ? Loc.T("更新 Windows 防火墙 ICMPv4 回显规则失败。", "Failed to update Windows Firewall ICMPv4 echo rule.")
+                                : res.ErrorMessage,
+                            5000);
+                        break;
+                }
+            }
+            finally
+            {
+                if (!IsDisposed && _toggleAllowIcmpPing != null)
+                {
+                    _toggleAllowIcmpPing.Enabled = true;
+                }
+
+                _updatingIcmpFirewall = false;
+            }
         }
 
         #endregion
@@ -2961,7 +3187,7 @@ namespace MouseWithoutBorders
                 Location = new Point(S(1), S(34)),
                 BackColor = Color.Transparent,
             };
-            BindText(lblSub, "实时监控网络延迟、接收堆积、发送耗时与吞吐率（每秒采样）", "Monitor live RTT, RX backlog, send latency, and throughput (1 Hz)");
+            BindText(lblSub, "实时监控网络延迟、接收堆积、发送耗时、吞吐率与鼠标回报率", "Monitor live RTT, RX backlog, send latency, throughput, and mouse polling rate");
             RegisterThemeBinding(p => lblSub.ForeColor = p.MutedText);
 
             _buttonDebugReset = new FluentButton
@@ -3104,6 +3330,12 @@ namespace MouseWithoutBorders
             };
             _cardDebugChart.Controls.Add(_debugChart);
 
+            // Polling Rate Card
+            _pollingRateCard = new FluentPollingRateCard();
+            _pollingRateCard.ToggleRequested += (_, _) => TogglePollingRateMeasurement();
+            _pollingUiTimer = new System.Windows.Forms.Timer { Interval = 100 };
+            _pollingUiTimer.Tick += (_, _) => RefreshPollingRateCard();
+
             // Per-Peer Table Card
             _cardDebugPeers = new FluentCard
             {
@@ -3152,6 +3384,7 @@ namespace MouseWithoutBorders
 
             _debugStack.Controls.Add(_debugHeaderPanel);
             _debugStack.Controls.Add(_cardDebugChart);
+            _debugStack.Controls.Add(_pollingRateCard);
             _debugStack.Controls.Add(_cardDebugPeers);
             _debugStack.Controls.Add(_lblDebugSysStrip);
             page.Controls.Add(_debugStack);
@@ -3189,6 +3422,13 @@ namespace MouseWithoutBorders
             _cardDebugChart.Size = new Size(w, S(162));
 
             y += _cardDebugChart.Height + gap;
+            if (_pollingRateCard != null)
+            {
+                _pollingRateCard.Location = new Point(0, y);
+                _pollingRateCard.Size = new Size(w, S(264));
+                y += _pollingRateCard.Height + gap;
+            }
+
             int peerCount = Math.Max(1, _debugPeers.Count);
             int tableBodyH = S(26) + (peerCount * S(26)) + S(6);
             int cardPeersH = Math.Max(S(102), S(38) + tableBodyH + S(10));
@@ -3229,12 +3469,65 @@ namespace MouseWithoutBorders
 
             if (!enabled && _currentPageIndex == PageIndexDebug)
             {
+                _pollingUiTimer?.Stop();
                 SelectPage(PageIndexDevices);
             }
             else if (enabled && _currentPageIndex == PageIndexDebug)
             {
                 RefreshDebugPage();
             }
+        }
+
+        private void TogglePollingRateMeasurement()
+        {
+            if (PollingRateMonitor.IsMeasuring)
+            {
+                PollingRateMonitor.Stop();
+            }
+            else
+            {
+                PollingRateMonitor.Start();
+            }
+
+            RefreshPollingRateCard();
+            FrmDebugOverlay.RefreshIfVisible();
+        }
+
+        private void RefreshPollingRateCard()
+        {
+            if (_pollingRateCard == null || IsDisposed)
+            {
+                return;
+            }
+
+            PollingRateSnapshot snap = PollingRateMonitor.GetSnapshot();
+            _pollingRateCard.SetSnapshot(snap);
+
+            if (_pollingUiTimer != null)
+            {
+                bool shouldTick = snap.IsMeasuring && _pageDebug != null && _pageDebug.Visible && Visible;
+                if (shouldTick && !_pollingUiTimer.Enabled)
+                {
+                    _pollingUiTimer.Start();
+                }
+                else if (!shouldTick && _pollingUiTimer.Enabled)
+                {
+                    _pollingUiTimer.Stop();
+                }
+            }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape && _pageDebug != null && _pageDebug.Visible && PollingRateMonitor.IsMeasuring)
+            {
+                PollingRateMonitor.Stop();
+                RefreshPollingRateCard();
+                FrmDebugOverlay.RefreshIfVisible();
+                return true;
+            }
+
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         private void RefreshDebugPage()
@@ -3259,7 +3552,9 @@ namespace MouseWithoutBorders
             {
                 _debugKpiValues[0].Text = string.Create(CultureInfo.InvariantCulture, $"{snap.CurrentRttMs.Value:F1} ms");
                 _debugKpiValues[0].ForeColor = snap.CurrentRttMs.Value >= 40 ? p.Error : (snap.CurrentRttMs.Value >= 15 ? p.Warn : p.Success);
-                _debugKpiSubs[0].Text = Loc.F("峰 {0:F1} · 抖动 {1:F1}", "peak {0:F1} · jitter {1:F1}", snap.MaxRttMs ?? snap.CurrentRttMs.Value, snap.JitterMs ?? 0);
+                _debugKpiSubs[0].Text = snap.UsingTcpRttFallback
+                    ? Loc.F("TCP · 峰 {0:F1} · 抖动 {1:F1}", "TCP · peak {0:F1} · jitter {1:F1}", snap.MaxRttMs ?? snap.CurrentRttMs.Value, snap.JitterMs ?? 0)
+                    : Loc.F("峰 {0:F1} · 抖动 {1:F1}", "peak {0:F1} · jitter {1:F1}", snap.MaxRttMs ?? snap.CurrentRttMs.Value, snap.JitterMs ?? 0);
             }
             else
             {
@@ -3284,6 +3579,7 @@ namespace MouseWithoutBorders
             _debugKpiSubs[3].Text = Loc.F("鼠 {0}/{1} · 去重 {2}/s", "mouse {0}/{1} · dup {2}/s", snap.TxMousePerSec, snap.RxMousePerSec, snap.DupSkippedPerSec);
 
             _debugChart.SetHistory(snap.History);
+            RefreshPollingRateCard();
             _debugPeers = snap.Peers;
 
             _lblDebugSysStrip.Text = Loc.F(
@@ -3360,7 +3656,9 @@ namespace MouseWithoutBorders
             {
                 PeerMetricSnapshot peer = peers[r];
                 string rttText = peer.LastRttMs.HasValue
-                    ? string.Create(CultureInfo.InvariantCulture, $"{peer.LastRttMs.Value:F1}/{peer.MaxRttMs ?? peer.LastRttMs.Value:F1}ms")
+                    ? (peer.UsingTcpRttFallback
+                        ? string.Create(CultureInfo.InvariantCulture, $"{peer.LastRttMs.Value:F1}/{peer.MaxRttMs ?? peer.LastRttMs.Value:F1}ms (TCP)")
+                        : string.Create(CultureInfo.InvariantCulture, $"{peer.LastRttMs.Value:F1}/{peer.MaxRttMs ?? peer.LastRttMs.Value:F1}ms"))
                     : peer.PingStatus;
                 string rxText = Loc.F("{0}帧 ({1}B)", "{0}fr ({1}B)", peer.RxBacklogFrames, peer.RxBacklogBytes);
                 string sendText = string.Create(CultureInfo.InvariantCulture, $"{peer.SendMaxMs:F2}ms");
@@ -3815,6 +4113,11 @@ namespace MouseWithoutBorders
                     _toggleTransferFile.Enabled = !Setting.Values.TransferFileIsGpoConfigured && !Setting.Values.ShareClipboardIsGpoConfigured;
                 }
 
+                if (_textBoxTransferCachePath != null)
+                {
+                    _textBoxTransferCachePath.Text = Setting.Values.FileTransferCachePath;
+                }
+
                 _toggleHideMouse.Checked = Setting.Values.HideMouse;
                 _toggleBlockScreenSaver.Checked = Setting.Values.BlockScreenSaver;
                 _toggleMoveRelatively.Checked = Setting.Values.MoveMouseRelatively;
@@ -3865,6 +4168,7 @@ namespace MouseWithoutBorders
                 AppendManagedSuffix(_lblShareClipboardTitle);
                 _toggleTransferFile.Enabled = false;
                 _lblTransferFileTitle.ForeColor = p.MutedText;
+                SetTransferCachePathControlsEnabled(false, p);
             }
 
             if (Setting.Values.TransferFileIsGpoConfigured)
@@ -3872,6 +4176,7 @@ namespace MouseWithoutBorders
                 _toggleTransferFile.Enabled = false;
                 _lblTransferFileTitle.ForeColor = p.MutedText;
                 AppendManagedSuffix(_lblTransferFileTitle);
+                SetTransferCachePathControlsEnabled(false, p);
             }
 
             if (Setting.Values.BlockScreenSaverIsGpoConfigured)
@@ -3909,6 +4214,183 @@ namespace MouseWithoutBorders
                 _textBoxName2IpPolicy.Text = Setting.Values.Name2IpPolicyList;
                 LayoutNetworkPage();
             }
+        }
+
+        private void SetTransferCachePathControlsEnabled(bool enabled, ThemePalette palette)
+        {
+            if (_textBoxTransferCachePath != null)
+            {
+                _textBoxTransferCachePath.Enabled = enabled;
+            }
+
+            if (_buttonBrowseCachePath != null)
+            {
+                _buttonBrowseCachePath.Enabled = enabled;
+            }
+
+            if (_buttonResetCachePath != null)
+            {
+                _buttonResetCachePath.Enabled = enabled;
+            }
+
+            if (_lblTransferCachePathTitle != null)
+            {
+                _lblTransferCachePathTitle.Enabled = enabled;
+                _lblTransferCachePathTitle.ForeColor = enabled ? palette.Text : palette.MutedText;
+            }
+        }
+
+        private void CommitTransferCachePathFromInput()
+        {
+            if (_textBoxTransferCachePath == null)
+            {
+                return;
+            }
+
+            string raw = _textBoxTransferCachePath.Text;
+            if (!FileTransferPathHelper.TryValidateCustomPath(raw, out string normalized, out string error))
+            {
+                bool prevLoading = loadingUi;
+                loadingUi = true;
+                try
+                {
+                    _textBoxTransferCachePath.Text = Setting.Values.FileTransferCachePath;
+                }
+                finally
+                {
+                    loadingUi = prevLoading;
+                }
+
+                Common.ShowToolTip(error, 4000, ToolTipIcon.Warning, showBalloonTip: false);
+                return;
+            }
+
+            string current = Setting.Values.FileTransferCachePath;
+            bool changed = !string.Equals(current, normalized, StringComparison.OrdinalIgnoreCase);
+
+            bool prev = loadingUi;
+            loadingUi = true;
+            try
+            {
+                _textBoxTransferCachePath.Text = normalized;
+            }
+            finally
+            {
+                loadingUi = prev;
+            }
+
+            if (changed)
+            {
+                Setting.Values.FileTransferCachePath = normalized;
+                string message = string.IsNullOrEmpty(normalized)
+                    ? Loc.T("已恢复默认文件传输缓存路径（桌面\\DWB\\）。", "File transfer cache path reset to default (Desktop\\DWB\\).")
+                    : Loc.F("文件传输缓存路径已更新：{0}", "File transfer cache path updated: {0}", normalized);
+                Common.ShowToolTip(message, 3000, ToolTipIcon.Info, showBalloonTip: false);
+            }
+        }
+
+        private void BrowseTransferCachePath()
+        {
+            string current = Setting.Values.FileTransferCachePath;
+            string initialDir = !string.IsNullOrEmpty(current) && Directory.Exists(current)
+                ? current
+                : Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = Loc.T("选择文件传输缓存目录", "Select file transfer cache folder"),
+                UseDescriptionForTitle = true,
+                ShowNewFolderButton = true,
+                InitialDirectory = initialDir,
+            };
+
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+            {
+                return;
+            }
+
+            if (!FileTransferPathHelper.TryValidateCustomPath(dialog.SelectedPath, out string normalized, out string error))
+            {
+                Common.ShowToolTip(error, 4000, ToolTipIcon.Warning, showBalloonTip: false);
+                return;
+            }
+
+            bool prev = loadingUi;
+            loadingUi = true;
+            try
+            {
+                _textBoxTransferCachePath.Text = normalized;
+            }
+            finally
+            {
+                loadingUi = prev;
+            }
+
+            if (!string.Equals(current, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                Setting.Values.FileTransferCachePath = normalized;
+                Common.ShowToolTip(
+                    Loc.F("文件传输缓存路径已更新：{0}", "File transfer cache path updated: {0}", normalized),
+                    3000,
+                    ToolTipIcon.Info,
+                    showBalloonTip: false);
+            }
+        }
+
+        private void OpenTransferCachePath()
+        {
+            try
+            {
+                string dir = FileTransferPathHelper.ResolveDragDropDirectory(Setting.Values.FileTransferCachePath);
+                bool opened = Launch.ImpersonateLoggedOnUserAndDoSomething(() =>
+                {
+                    _ = Directory.CreateDirectory(dir);
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+                });
+                if (!opened)
+                {
+                    Common.ShowToolTip(
+                        Loc.F("无法打开目录：{0}", "Unable to open folder: {0}", dir),
+                        4000,
+                        ToolTipIcon.Warning,
+                        showBalloonTip: false);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex);
+                Common.ShowToolTip(
+                    Loc.F("无法打开目录：{0}", "Unable to open folder: {0}", ex.Message),
+                    4000,
+                    ToolTipIcon.Warning,
+                    showBalloonTip: false);
+            }
+        }
+
+        private void ResetTransferCachePath()
+        {
+            string current = Setting.Values.FileTransferCachePath;
+            bool prev = loadingUi;
+            loadingUi = true;
+            try
+            {
+                _textBoxTransferCachePath.Text = string.Empty;
+            }
+            finally
+            {
+                loadingUi = prev;
+            }
+
+            if (!string.IsNullOrEmpty(current))
+            {
+                Setting.Values.FileTransferCachePath = string.Empty;
+            }
+
+            Common.ShowToolTip(
+                Loc.T("已恢复默认文件传输缓存路径（桌面\\DWB\\）。", "File transfer cache path reset to default (Desktop\\DWB\\)."),
+                3000,
+                ToolTipIcon.Info,
+                showBalloonTip: false);
         }
 
         private static void AppendManagedSuffix(Label label)
@@ -3955,6 +4437,7 @@ namespace MouseWithoutBorders
             }
 
             LayoutDevicesPage();
+            _ = RefreshIcmpFirewallToggleAsync();
         }
 
         private void FrmMatrix_FormClosed(object sender, FormClosedEventArgs e)
@@ -3964,6 +4447,12 @@ namespace MouseWithoutBorders
                 helperTimer.Stop();
                 helperTimer.Dispose();
                 helperTimer = null;
+            }
+
+            _pollingUiTimer?.Stop();
+            if (!FrmDebugOverlay.IsOverlayVisible)
+            {
+                PollingRateMonitor.Stop();
             }
 
             Common.MatrixForm = null;

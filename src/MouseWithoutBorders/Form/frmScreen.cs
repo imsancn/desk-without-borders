@@ -68,6 +68,7 @@ namespace MouseWithoutBorders
         private ToolStripMenuItem _menuLangSystem;
         private ToolStripMenuItem _menuLangZh;
         private ToolStripMenuItem _menuLangEn;
+        private FluentToast _trayToast;
         private Icon _ownedAppIcon;
         private bool _lastTrayConnectedState;
         private int _lastTrayIconCode = -1;
@@ -99,6 +100,11 @@ namespace MouseWithoutBorders
             NotifyIcon.BalloonTipTitle = Loc.AppName;
             menuGenDumpFile.Visible = false;
             menuHelp.Visible = false;
+
+            if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
+            {
+                FrmTransferProgress.BindToTracker();
+            }
 
             Helper.WndProcCounter++;
 
@@ -138,9 +144,12 @@ namespace MouseWithoutBorders
             }
 
             UnhookThemeEvents();
+            _trayToast?.Dispose();
+            _trayToast = null;
 
             Icon trayIcon = NotifyIcon.Icon;
             FrmDebugOverlay.CloseOverlay();
+            FrmTransferProgress.CloseOverlay();
             PerformanceDiagnostics.SetEnabled(false);
             NotifyIcon.Visible = false;
             NotifyIcon.Dispose();
@@ -160,6 +169,7 @@ namespace MouseWithoutBorders
             Tag = "Quitting...";
 
             FrmDebugOverlay.CloseOverlay();
+            FrmTransferProgress.CloseOverlay();
             PerformanceDiagnostics.SetEnabled(false);
             Setting.Values.SwitchCount += Common.SwitchCount;
             Process me = Process.GetCurrentProcess();
@@ -878,6 +888,8 @@ namespace MouseWithoutBorders
         private void DisposeThemeResources()
         {
             UnhookThemeEvents();
+            _trayToast?.Dispose();
+            _trayToast = null;
 
             Icon appIcon = _ownedAppIcon;
             _ownedAppIcon = null;
@@ -966,6 +978,7 @@ namespace MouseWithoutBorders
             try
             {
                 _menuRenderer.ApplyTheme(palette);
+                _trayToast?.ApplyTheme(palette);
                 MainMenu.BackColor = palette.CardBg;
                 MainMenu.ForeColor = palette.Text;
                 ApplyMenuItemColors(MainMenu.Items, palette);
@@ -1282,22 +1295,23 @@ namespace MouseWithoutBorders
 
         internal void ShowToolTip(string txt, int timeOutInMilliseconds, ToolTipIcon icon = ToolTipIcon.Info, bool forceEvenIfHidingOldUI = false)
         {
-            if (!Common.RunOnLogonDesktop && !Common.RunOnScrSaverDesktop)
+            if (Common.RunOnLogonDesktop || Common.RunOnScrSaverDesktop)
             {
-                var oldNotifyVisibility = NotifyIcon.Visible;
-
-                // In order to show tooltips, the icon needs to be shown.
-                if (forceEvenIfHidingOldUI)
-                {
-                    NotifyIcon.Visible = true;
-                }
-
-                NotifyIcon.ShowBalloonTip(timeOutInMilliseconds, Loc.AppName, txt, icon);
-                if (forceEvenIfHidingOldUI)
-                {
-                    NotifyIcon.Visible = oldNotifyVisibility;
-                }
+                return;
             }
+
+            if (!forceEvenIfHidingOldUI && !Setting.Values.ShowOriginalUI)
+            {
+                return;
+            }
+
+            if (IsDisposed || string.IsNullOrWhiteSpace(txt))
+            {
+                return;
+            }
+
+            _trayToast ??= new FluentToast();
+            _trayToast.ShowMessage(icon, txt.Trim(), timeOutInMilliseconds, title: Loc.AppName);
         }
 
         private void MenuSendScreenCaptureClick(object sender, EventArgs e)

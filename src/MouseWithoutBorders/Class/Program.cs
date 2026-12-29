@@ -118,6 +118,17 @@ namespace MouseWithoutBorders.Class
                     _ = ServiceModeManager.UninstallService(out _);
                     return;
                 }
+                else if (FirewallHelper.TryParseCliCommand(firstArg, out bool enableIcmp))
+                {
+                    bool ok = FirewallHelper.SetIcmpEchoInboundEnabledInProcess(enableIcmp, out string err);
+                    if (!ok)
+                    {
+                        Logger.Log($"SetIcmpFirewall({enableIcmp}) failed: {err}");
+                    }
+
+                    Environment.ExitCode = ok ? 0 : 1;
+                    return;
+                }
                 else if (firstArg.Equals("NoService", StringComparison.OrdinalIgnoreCase))
                 {
                     skipServiceMode = true;

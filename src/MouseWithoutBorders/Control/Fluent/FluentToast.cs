@@ -26,6 +26,7 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
 {
     private const int WsExLayered = 0x00080000;
     private const int WsExToolWindow = 0x00000080;
+    private const int WsExTopMost = 0x00000008;
     private const int WsExNoActivate = 0x08000000;
     private const int WmMouseActivate = 0x0021;
     private const int MaNoActivate = 3;
@@ -51,6 +52,7 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
 
     private ThemePalette _palette = ThemeManager.Current;
     private FluentToastTone _tone = FluentToastTone.Info;
+    private string _title = string.Empty;
     private string _message = string.Empty;
     private ToastPhase _phase = ToastPhase.Hidden;
 
@@ -72,9 +74,9 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
     private bool _ownerHooked;
     private bool _themeHooked;
 
-    internal FluentToast(System.Windows.Forms.Form owner, Control anchorControl = null)
+    internal FluentToast(System.Windows.Forms.Form owner = null, Control anchorControl = null)
     {
-        _owner = owner ?? throw new ArgumentNullException(nameof(owner));
+        _owner = owner;
         _anchorControl = anchorControl;
 
         FormBorderStyle = FormBorderStyle.None;
@@ -102,11 +104,16 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
         {
             CreateParams cp = base.CreateParams;
             cp.ExStyle |= WsExLayered | WsExToolWindow | WsExNoActivate;
+            if (_owner == null)
+            {
+                cp.ExStyle |= WsExTopMost;
+            }
+
             return cp;
         }
     }
 
-    internal void ShowMessage(ToolTipIcon icon, string message, int durationMs)
+    internal void ShowMessage(ToolTipIcon icon, string message, int durationMs, string title = null)
     {
         FluentToastTone tone = icon switch
         {
@@ -115,10 +122,10 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
             _ => FluentToastTone.Info,
         };
 
-        ShowMessage(tone, message, durationMs);
+        ShowMessage(tone, message, durationMs, title);
     }
 
-    internal void ShowMessage(FluentToastTone tone, string message, int durationMs)
+    internal void ShowMessage(FluentToastTone tone, string message, int durationMs, string title = null)
     {
         if (IsDisposed || !IsOwnerUsable())
         {
@@ -135,6 +142,7 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
         bool alreadyShowing = Visible && (_phase == ToastPhase.Visible || _phase == ToastPhase.FadeIn);
 
         _tone = tone;
+        _title = (title ?? string.Empty).Trim();
         _message = trimmed;
         _durationMs = effectiveDuration;
         _remainingMs = effectiveDuration;
@@ -163,7 +171,14 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
 
         if (!Visible)
         {
-            Show(_owner);
+            if (_owner != null)
+            {
+                Show(_owner);
+            }
+            else
+            {
+                Show();
+            }
         }
 
         if (alreadyShowing)
@@ -291,7 +306,7 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
 
     private void HookEvents()
     {
-        if (!_ownerHooked)
+        if (_owner != null && !_ownerHooked)
         {
             _owner.LocationChanged += OnOwnerMovedOrResized;
             _owner.SizeChanged += OnOwnerMovedOrResized;
@@ -309,7 +324,7 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
 
     private void UnhookEvents()
     {
-        if (_ownerHooked)
+        if (_owner != null && _ownerHooked)
         {
             _owner.LocationChanged -= OnOwnerMovedOrResized;
             _owner.SizeChanged -= OnOwnerMovedOrResized;
@@ -489,8 +504,12 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
 
     private bool IsOwnerUsable()
     {
-        return _owner != null &&
-               !_owner.IsDisposed &&
+        if (_owner == null)
+        {
+            return true;
+        }
+
+        return !_owner.IsDisposed &&
                _owner.IsHandleCreated &&
                _owner.Visible &&
                _owner.WindowState != FormWindowState.Minimized;
@@ -498,6 +517,11 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
 
     private Control GetAnchorControl()
     {
+        if (_owner == null)
+        {
+            return null;
+        }
+
         if (_anchorControl != null &&
             !_anchorControl.IsDisposed &&
             _anchorControl.IsHandleCreated &&
@@ -516,6 +540,24 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
         if (_owner != null && !_owner.IsDisposed && _owner.DeviceDpi > 0)
         {
             return _owner.DeviceDpi;
+        }
+
+        if (IsHandleCreated && DeviceDpi > 0)
+        {
+            return DeviceDpi;
+        }
+
+        try
+        {
+            using Graphics g = Graphics.FromHwnd(IntPtr.Zero);
+            if (g.DpiX > 0)
+            {
+                return g.DpiX;
+            }
+        }
+        catch
+        {
+            // Fall back to 96 DPI.
         }
 
         return 96f;
@@ -572,10 +614,14 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
         float closeRightMargin = 8f * s;
         float verticalPad = 12f * s;
         float progressHeight = 2f * s;
+        float titleGap = 3f * s;
+        bool hasTitle = !string.IsNullOrEmpty(_title);
 
         float chromeWidth = iconAreaLeft + iconSize + iconToTextGap + textToCloseGap + closeSize + closeRightMargin;
         int minCardW = S(220, s);
-        int maxCardW = Math.Min(S(420, s), Math.Max(S(240, s), anchorWidth - S(32, s)));
+        int maxCardW = _owner == null
+            ? S(360, s)
+            : Math.Min(S(420, s), Math.Max(S(240, s), anchorWidth - S(32, s)));
         if (maxCardW < minCardW)
         {
             maxCardW = minCardW;
@@ -583,36 +629,43 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
 
         float maxTextWidth = Math.Max(80f * s, maxCardW - chromeWidth);
         float fontSizePx = 9.25f * dpi / 72f;
+        float titleFontSizePx = 8.5f * dpi / 72f;
 
         using var font = new Font("Microsoft YaHei UI", fontSizePx, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var titleFont = hasTitle
+            ? new Font("Microsoft YaHei UI", titleFontSizePx, FontStyle.Bold, GraphicsUnit.Pixel)
+            : null;
         using var stringFormat = new StringFormat(StringFormat.GenericTypographic)
         {
             Trimming = StringTrimming.None,
             FormatFlags = StringFormatFlags.LineLimit,
         };
 
+        SizeF measuredTitle = SizeF.Empty;
         SizeF measuredText;
-        using (var measureBmp = new Bitmap(1, 1, PixelFormat.Format32bppPArgb))
-        {
-            measureBmp.SetResolution(dpi, dpi);
-            using Graphics mg = Graphics.FromImage(measureBmp);
-            mg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            measuredText = mg.MeasureString(_message, font, new SizeF(maxTextWidth, 400f * s), stringFormat);
-        }
-
         float singleLineHeight;
         using (var measureBmp = new Bitmap(1, 1, PixelFormat.Format32bppPArgb))
         {
             measureBmp.SetResolution(dpi, dpi);
             using Graphics mg = Graphics.FromImage(measureBmp);
             mg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            if (hasTitle)
+            {
+                measuredTitle = mg.MeasureString(_title, titleFont, new SizeF(maxTextWidth, 80f * s), stringFormat);
+            }
+
+            measuredText = mg.MeasureString(_message, font, new SizeF(maxTextWidth, 400f * s), stringFormat);
             singleLineHeight = mg.MeasureString("Ag", font, new SizeF(maxTextWidth, 100f * s), stringFormat).Height;
         }
 
+        int titleW = hasTitle ? (int)Math.Ceiling(measuredTitle.Width) + S(4, s) : 0;
+        int titleH = hasTitle ? (int)Math.Ceiling(measuredTitle.Height) + S(1, s) : 0;
         int textW = (int)Math.Ceiling(measuredText.Width) + S(4, s);
         int textH = (int)Math.Ceiling(measuredText.Height) + S(2, s);
-        int cardW = Math.Clamp((int)Math.Ceiling(chromeWidth + textW), minCardW, maxCardW);
-        int cardH = Math.Max(S(46, s), (int)Math.Ceiling(Math.Max(iconSize, textH) + (verticalPad * 2f) + progressHeight));
+        int contentW = Math.Max(titleW, textW);
+        int contentH = hasTitle ? (int)Math.Ceiling(titleH + titleGap + textH) : textH;
+        int cardW = Math.Clamp((int)Math.Ceiling(chromeWidth + contentW), minCardW, maxCardW);
+        int cardH = Math.Max(S(46, s), (int)Math.Ceiling(Math.Max(iconSize, contentH) + (verticalPad * 2f) + progressHeight));
 
         int bmpW = cardW + padLeft + padRight;
         int bmpH = cardH + padTop + padBottom;
@@ -638,10 +691,14 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
         _closeRect = new RectangleF(closeX, closeY, closeSize, closeSize);
 
         float availableTextWidth = Math.Max(40f * s, _closeRect.Left - textToCloseGap - textLeft);
-        float textTop = isMultiLine
+        float contentTop = isMultiLine
             ? cardRect.Top + verticalPad
-            : cardRect.Top + ((cardRect.Height - progressHeight - textH) / 2f);
-        var textRect = new RectangleF(textLeft, textTop, availableTextWidth, Math.Max(textH, cardRect.Bottom - verticalPad - progressHeight - textTop + (2f * s)));
+            : cardRect.Top + ((cardRect.Height - progressHeight - contentH) / 2f);
+        var titleRect = hasTitle
+            ? new RectangleF(textLeft, contentTop, availableTextWidth, titleH)
+            : RectangleF.Empty;
+        float messageTop = hasTitle ? (titleRect.Bottom + titleGap) : contentTop;
+        var textRect = new RectangleF(textLeft, messageTop, availableTextWidth, Math.Max(textH, cardRect.Bottom - verticalPad - progressHeight - messageTop + (2f * s)));
 
         ResolveColors(p, _tone, out Color cardFill, out Color cardBorder, out Color semanticColor, out Color badgeFill);
 
@@ -729,9 +786,14 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
             // Circular semantic icon badge
             DrawToneIcon(g, iconRect, _tone, badgeFill, semanticColor, s);
 
-            // Message text
+            // Title & message text
             using (var textBrush = new SolidBrush(p.Text))
             {
+                if (hasTitle)
+                {
+                    g.DrawString(_title, titleFont, textBrush, titleRect, stringFormat);
+                }
+
                 g.DrawString(_message, font, textBrush, textRect, stringFormat);
             }
 
@@ -894,9 +956,6 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
             return;
         }
 
-        Control anchor = GetAnchorControl();
-        Rectangle anchorScreen = anchor.RectangleToScreen(anchor.ClientRectangle);
-
         float s = _dpiScale;
         int cardW = (int)Math.Round(_cardRect.Width);
         int cardH = (int)Math.Round(_cardRect.Height);
@@ -907,10 +966,24 @@ internal sealed class FluentToast : System.Windows.Forms.Form, IThemeAware
             slideOffsetY = (int)Math.Round((1f - _alpha) * 6f * s);
         }
 
-        int cardScreenX = anchorScreen.Left + ((anchorScreen.Width - cardW) / 2);
-        int cardScreenY = anchorScreen.Bottom - cardH - S(16, s) + slideOffsetY;
+        Rectangle workingArea;
+        int cardScreenX;
+        int cardScreenY;
+        if (_owner != null)
+        {
+            Control anchor = GetAnchorControl();
+            Rectangle anchorScreen = anchor.RectangleToScreen(anchor.ClientRectangle);
+            workingArea = Screen.FromControl(_owner).WorkingArea;
+            cardScreenX = anchorScreen.Left + ((anchorScreen.Width - cardW) / 2);
+            cardScreenY = anchorScreen.Bottom - cardH - S(16, s) + slideOffsetY;
+        }
+        else
+        {
+            workingArea = (Screen.PrimaryScreen ?? Screen.AllScreens[0]).WorkingArea;
+            cardScreenX = workingArea.Right - cardW - S(16, s);
+            cardScreenY = workingArea.Bottom - cardH - S(16, s) + slideOffsetY;
+        }
 
-        Rectangle workingArea = Screen.FromControl(_owner).WorkingArea;
         int edgeMargin = S(8, s);
         int maxX = Math.Max(workingArea.Left + edgeMargin, workingArea.Right - cardW - edgeMargin);
         int maxY = Math.Max(workingArea.Top + edgeMargin, workingArea.Bottom - cardH - edgeMargin);

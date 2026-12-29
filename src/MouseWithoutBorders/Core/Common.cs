@@ -741,18 +741,30 @@ internal static class Common
         {
             DoSomethingInUIThread(() =>
             {
-                if (Setting.Values.FirstRun)
+                bool shownInActiveWindow = false;
+                if (Setting.Values.FirstRun && MachineStuff.Settings != null && !MachineStuff.Settings.IsDisposed)
                 {
-                    MachineStuff.Settings?.ShowTip(icon, tip, timeOutInMilliseconds);
+                    MachineStuff.Settings.ShowTip(icon, tip, timeOutInMilliseconds);
+                    if (System.Windows.Forms.Form.ActiveForm == MachineStuff.Settings)
+                    {
+                        shownInActiveWindow = true;
+                    }
                 }
 
-                Common.MatrixForm?.ShowTip(icon, tip, timeOutInMilliseconds);
+                if (Common.MatrixForm != null && !Common.MatrixForm.IsDisposed)
+                {
+                    Common.MatrixForm.ShowTip(icon, tip, timeOutInMilliseconds);
+                    if (System.Windows.Forms.Form.ActiveForm == Common.MatrixForm)
+                    {
+                        shownInActiveWindow = true;
+                    }
+                }
 
-                if (showBalloonTip)
+                if (showBalloonTip && !shownInActiveWindow)
                 {
                     if (MainForm != null)
                     {
-                        MainForm.ShowToolTip(tip, timeOutInMilliseconds, forceEvenIfHidingOldUI: forceEvenIfHidingOldUI);
+                        MainForm.ShowToolTip(tip, timeOutInMilliseconds, icon, forceEvenIfHidingOldUI: forceEvenIfHidingOldUI);
                     }
                     else
                     {
@@ -1333,60 +1345,83 @@ internal static class Common
         {
             if (RunOnLogonDesktop || RunOnScrSaverDesktop)
             {
-                st = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-                if (!Directory.Exists(st))
-                {
-                    _ = Directory.CreateDirectory(st);
-                }
+                st = FileTransferPathHelper.ResolveClipboardCacheDirectory(
+                    string.Empty,
+                    isSystemDesktop: true,
+                    Common.BinaryName);
+                _ = Directory.CreateDirectory(st);
 
-                st += @"\" + Common.BinaryName;
-                if (!Directory.Exists(st))
+                // Delete old files.
+                foreach (FileInfo fi in new DirectoryInfo(st).GetFiles())
                 {
-                    _ = Directory.CreateDirectory(st);
-                }
-
-                st += @"\ScreenCaptures\";
-                if (!Directory.Exists(st))
-                {
-                    _ = Directory.CreateDirectory(st);
+                    if (fi.CreationTime.AddDays(1) < DateTime.Now)
+                    {
+                        try
+                        {
+                            fi.Delete();
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            Logger.LogDebug($"Skipping cleanup for locked cache file: {fi.Name} ({ex.Message})");
+                        }
+                    }
                 }
             }
             else
             {
+                string customPath = Setting.Values.FileTransferCachePath;
                 _ = Launch.ImpersonateLoggedOnUserAndDoSomething(() =>
                 {
-                    st = Environment.GetFolderPath(Environment.SpecialFolder.Desktop) + @"\" + Common.BinaryName;
-                    if (!Directory.Exists(st))
+                    string target = FileTransferPathHelper.ResolveClipboardCacheDirectory(
+                        customPath,
+                        isSystemDesktop: false,
+                        Common.BinaryName);
+                    try
                     {
+                        _ = Directory.CreateDirectory(target);
+                        st = target;
+                    }
+                    catch (Exception ex) when (!string.IsNullOrEmpty(customPath))
+                    {
+                        Logger.Log($"Failed to use custom clipboard cache path '{target}', falling back to default: {ex.Message}");
+                        st = FileTransferPathHelper.ResolveClipboardCacheDirectory(
+                            string.Empty,
+                            isSystemDesktop: false,
+                            Common.BinaryName);
                         _ = Directory.CreateDirectory(st);
                     }
 
-                    st += @"\ScreenCaptures\";
-                    if (!Directory.Exists(st))
+                    // Delete old files inside the same impersonated context.
+                    foreach (FileInfo fi in new DirectoryInfo(st).GetFiles())
                     {
-                        _ = Directory.CreateDirectory(st);
+                        if (fi.CreationTime.AddDays(1) < DateTime.Now)
+                        {
+                            try
+                            {
+                                fi.Delete();
+                            }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                Logger.LogDebug($"Skipping cleanup for locked cache file: {fi.Name} ({ex.Message})");
+                            }
+                        }
                     }
                 });
             }
 
-            Logger.LogDebug("GetMyStorageDir: " + st);
-
-            // Delete old files.
-            foreach (FileInfo fi in new DirectoryInfo(st).GetFiles())
+            if (string.IsNullOrWhiteSpace(st))
             {
-                if (fi.CreationTime.AddDays(1) < DateTime.Now)
-                {
-                    fi.Delete();
-                }
+                st = Path.GetTempPath();
             }
 
+            Logger.LogDebug("GetMyStorageDir: " + st);
             return st;
         }
         catch (Exception e)
         {
             Logger.Log(e);
 
-            if (string.IsNullOrEmpty(st) || !st.Contains(Common.BinaryName))
+            if (string.IsNullOrWhiteSpace(st))
             {
                 st = Path.GetTempPath();
             }

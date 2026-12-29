@@ -593,6 +593,9 @@ internal static class Clipboard
             : postAct.Equals("desktop", StringComparison.OrdinalIgnoreCase) ? ClipboardPostAction.Desktop
             : ClipboardPostAction.Other;
 
+        CancellationTokenSource transferCts = null;
+        TransferProgressSession progressSession = null;
+        bool handedOffToReceive = false;
         try
         {
             remoteMachine = clipboardPostAct == ClipboardPostAction.Mspaint ? postAct.Split(Comma)[1] : source;
@@ -627,6 +630,28 @@ internal static class Clipboard
                 return;
             }
 
+            if (clipboardPostAct == ClipboardPostAction.Desktop)
+            {
+                transferCts = CancellationTokenSource.CreateLinkedTokenSource(owner.ConnectionLifetime);
+                CancellationTokenSource cts = transferCts;
+                progressSession = TransferProgressTracker.BeginSession(
+                    TransferDirection.Receiving,
+                    remoteMachine,
+                    string.Empty,
+                    0,
+                    null,
+                    () =>
+                    {
+                        try
+                        {
+                            cts.Cancel();
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                        }
+                    });
+            }
+
             Common.ShowToolTip(
                 Loc.F("正在连接到 {0}", "Connecting to {0}", remoteMachine),
                 2000,
@@ -634,15 +659,30 @@ internal static class Clipboard
                 Setting.Values.ShowClipNetStatus,
                 logText: "Connecting to " + Logger.MaskName(remoteMachine));
 
-            clipboardTcpClient = ConnectToRemoteClipboardSocket(remoteMachine, owner);
+            CancellationToken connectLifetime = transferCts?.Token ?? owner.ConnectionLifetime;
+            clipboardTcpClient = ConnectToRemoteClipboardSocket(remoteMachine, owner, connectLifetime);
         }
-        catch (Exception e) when (IsConnectionCancellation(e, owner.ConnectionLifetime))
+        catch (Exception e) when (IsConnectionCancellation(e, transferCts?.Token ?? owner.ConnectionLifetime))
         {
+            if (transferCts != null && transferCts.IsCancellationRequested && !owner.ConnectionLifetime.IsCancellationRequested)
+            {
+                progressSession?.Cancel();
+            }
+            else
+            {
+                progressSession?.Fail(Loc.T("连接已断开。", "Connection closed."));
+            }
+
+            progressSession?.Dispose();
+            transferCts?.Dispose();
             Logger.LogDebug("Clipboard connection canceled.");
             return;
         }
         catch (ThreadAbortException)
         {
+            progressSession?.Fail(Loc.T("传输已中止。", "Transfer aborted."));
+            progressSession?.Dispose();
+            transferCts?.Dispose();
             Logger.Log("The current thread is being aborted (1).");
             if (clipboardTcpClient != null && clipboardTcpClient.Connected)
             {
@@ -653,6 +693,9 @@ internal static class Clipboard
         }
         catch (Exception e)
         {
+            progressSession?.Fail(e.Message);
+            progressSession?.Dispose();
+            transferCts?.Dispose();
             Logger.Log(e);
             Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE]
             {
@@ -664,33 +707,112 @@ internal static class Clipboard
         }
 
         bool clientPushData = false;
+        CancellationToken effectiveLifetime = transferCts?.Token ?? owner.ConnectionLifetime;
 
         Socket socket = clipboardTcpClient.Client;
+        using (transferCts)
+        using (progressSession)
         using (clipboardTcpClient)
-        using (owner.ConnectionLifetime.Register(static state => ((Socket)state).Dispose(), socket))
+        using (effectiveLifetime.Register(static state => ((Socket)state).Dispose(), socket))
         using (AuthenticatedStream stream = ShakeHand(ref remoteMachine, socket, isClient: true, ref clientPushData, ref clipboardPostAct, owner))
         {
-            if (stream != null && !owner.ConnectionLifetime.IsCancellationRequested)
+            if (stream != null && !effectiveLifetime.IsCancellationRequested)
             {
-                ReceiveAndProcessClipboardData(remoteMachine, stream, postAct, owner.ConnectionLifetime, version);
+                handedOffToReceive = true;
+                ReceiveAndProcessClipboardData(
+                    remoteMachine,
+                    stream,
+                    postAct,
+                    effectiveLifetime,
+                    version,
+                    progressSession,
+                    owner.ConnectionLifetime);
+            }
+            else if (!handedOffToReceive && progressSession != null)
+            {
+                if (transferCts != null && transferCts.IsCancellationRequested && !owner.ConnectionLifetime.IsCancellationRequested)
+                {
+                    progressSession.Cancel();
+                }
+                else
+                {
+                    progressSession.Fail(Loc.T("未能建立传输连接。", "Unable to establish transfer connection."));
+                }
             }
         }
     }
 
-    internal static void ReceiveAndProcessClipboardData(string remoteMachine, AuthenticatedStream stream, string postAct, CancellationToken lifetime, long version)
+    internal static void ReceiveAndProcessClipboardData(
+        string remoteMachine,
+        AuthenticatedStream stream,
+        string postAct,
+        CancellationToken lifetime,
+        long version,
+        TransferProgressSession progressSession = null,
+        CancellationToken? ownerLifetime = null,
+        Action cancelTransfer = null)
     {
         if (!ExecuteClipboardReceive(
-                () => ReceiveAndProcessClipboardDataCore(remoteMachine, stream, postAct, lifetime, version),
+                () => ReceiveAndProcessClipboardDataCore(remoteMachine, stream, postAct, lifetime, version, progressSession, ownerLifetime, cancelTransfer),
                 waitMilliseconds: 3000, lifetime))
         {
+            if (lifetime.IsCancellationRequested && ownerLifetime is { IsCancellationRequested: false })
+            {
+                progressSession?.Cancel();
+            }
+            else
+            {
+                progressSession?.Fail(Loc.T("上一个传输仍在进行中，请稍后再试。", "Previous transfer is still active."));
+            }
+
             Logger.Log("Rejecting clipboard transfer because the previous transfer is still active.");
         }
     }
 
-    private static void ReceiveAndProcessClipboardDataCore(string remoteMachine, AuthenticatedStream stream, string postAct, CancellationToken lifetime, long version)
+    private static void ReceiveAndProcessClipboardDataCore(
+        string remoteMachine,
+        AuthenticatedStream stream,
+        string postAct,
+        CancellationToken lifetime,
+        long version,
+        TransferProgressSession progressSession,
+        CancellationToken? ownerLifetime,
+        Action cancelTransfer)
     {
         ReceivedDestinationFile destinationFile = null;
         Stream m = null;
+        bool isDesktopDrop = postAct.Equals("desktop", StringComparison.OrdinalIgnoreCase);
+        bool ownsProgressSession = false;
+        TransferProgressSession activeProgress = progressSession;
+
+        if (isDesktopDrop && activeProgress == null)
+        {
+            activeProgress = TransferProgressTracker.BeginSession(
+                TransferDirection.Receiving,
+                remoteMachine,
+                string.Empty,
+                0,
+                null,
+                cancelTransfer);
+            ownsProgressSession = true;
+        }
+
+        void FailOrCancelProgress(string message)
+        {
+            if (activeProgress == null)
+            {
+                return;
+            }
+
+            if (lifetime.IsCancellationRequested && ownerLifetime is { IsCancellationRequested: false })
+            {
+                activeProgress.Cancel();
+            }
+            else
+            {
+                activeProgress.Fail(message);
+            }
+        }
 
         void CloseDestinationFile()
         {
@@ -761,6 +883,7 @@ internal static class Clipboard
 
             if ((rv = stream.ReadEx(header, 0, header.Length)) < header.Length)
             {
+                FailOrCancelProgress(Loc.T("读取文件头失败。", "Failed to read file header."));
                 Logger.Log("Reading header failed: " + rv.ToString(CultureInfo.CurrentCulture));
                 Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE]
                 {
@@ -776,6 +899,7 @@ internal static class Clipboard
 
             if (headers.Length < 2 || !long.TryParse(headers[0], out long dataSize) || dataSize < 0)
             {
+                FailOrCancelProgress(Loc.T("文件头格式无效。", "Invalid file header."));
                 Logger.Log(string.Format(
                     CultureInfo.CurrentCulture,
                     "Reading header failed: {0}:{1}",
@@ -790,6 +914,31 @@ internal static class Clipboard
             }
 
             fileName = headers[1];
+
+            string diagnosticFailure = null;
+            if (isDesktopDrop && dataSize == 0)
+            {
+                if (fileName.Contains("Folder is not supported", StringComparison.OrdinalIgnoreCase))
+                {
+                    diagnosticFailure = Loc.T("暂不支持直接传输文件夹，请先压缩为 ZIP。", "Folders are not supported directly. Please zip it first.");
+                }
+                else if (fileName.Contains("not found", StringComparison.OrdinalIgnoreCase))
+                {
+                    diagnosticFailure = Loc.T("发送端未找到目标文件或文件不可用。", "Source file was not found or is unavailable.");
+                }
+                else if (fileName.Contains("File too big", StringComparison.OrdinalIgnoreCase))
+                {
+                    diagnosticFailure = Loc.T("文件超过 100 MB 限制。", "File exceeds the 100 MB limit.");
+                }
+            }
+
+            if (diagnosticFailure != null)
+            {
+                FailOrCancelProgress(diagnosticFailure);
+                Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_ERROR, -1, Common.ICON_ERROR, -1 });
+                Common.ShowToolTip(diagnosticFailure, 3000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
+                return;
+            }
 
             Logger.LogDebug(string.Format(
                 CultureInfo.CurrentCulture,
@@ -859,22 +1008,32 @@ internal static class Clipboard
                 if (postAct.Equals("desktop", StringComparison.OrdinalIgnoreCase))
                 {
                     // Create the folder and open the file in a single impersonated scope so both
-                    // are owned by the logged-on user. This branch always targets the user's Desktop.
+                    // are owned by the logged-on user. Falls back to Desktop\DWB\ if a custom path fails.
                     CloseDestinationFile();
+                    string customPath = Setting.Values.FileTransferCachePath;
+                    string safeFileName = Path.GetFileName(fileName);
                     bool success = false;
                     try
                     {
                         success = Launch.ImpersonateLoggedOnUserAndDoSomething(() =>
                         {
-                            savingFolder = Environment.GetFolderPath(Environment.SpecialFolder.Desktop) + "\\DWB\\";
-                            tempFile = savingFolder + Path.GetFileName(fileName);
+                            savingFolder = FileTransferPathHelper.ResolveDragDropDirectory(customPath);
+                            tempFile = Path.Combine(savingFolder, safeFileName);
 
-                            if (!Directory.Exists(savingFolder))
+                            try
                             {
                                 _ = Directory.CreateDirectory(savingFolder);
+                                CreateDestinationFile(tempFile);
                             }
-
-                            CreateDestinationFile(tempFile);
+                            catch (Exception ex) when (!string.IsNullOrEmpty(customPath))
+                            {
+                                Logger.Log($"Failed to create destination file under custom path '{savingFolder}', falling back to default: {ex.Message}");
+                                CloseDestinationFile();
+                                savingFolder = FileTransferPathHelper.GetDefaultDragDropDirectory();
+                                tempFile = Path.Combine(savingFolder, safeFileName);
+                                _ = Directory.CreateDirectory(savingFolder);
+                                CreateDestinationFile(tempFile);
+                            }
                         });
                     }
                     catch (Exception e)
@@ -886,6 +1045,7 @@ internal static class Clipboard
                     if (!success || m == null)
                     {
                         CloseDestinationFile();
+                        FailOrCancelProgress(Loc.T("无法创建目标文件。", "Unable to create target file."));
                         string destinationPath = tempFile.Equals("data", StringComparison.Ordinal)
                             ? Path.GetFileName(fileName)
                             : tempFile;
@@ -897,11 +1057,12 @@ internal static class Clipboard
                         Common.ShowToolTip(Loc.T("无法创建目标文件。", "Unable to create target file."), 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
                         return;
                     }
+
+                    activeProgress?.UpdateMetadata(Path.GetFileName(fileName), dataSize, savingFolder);
                 }
                 else if (postAct.Contains("mspaint", StringComparison.OrdinalIgnoreCase))
                 {
-                    tempFile = Common.GetMyStorageDir() + @"ScreenCapture-" +
-                        remoteMachine + ".png";
+                    tempFile = Path.Combine(Common.GetMyStorageDir(), $"ScreenCapture-{remoteMachine}.png");
                     if (!TryCreateDestinationFile(tempFile))
                     {
                         Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_ERROR, -1, Common.ICON_ERROR, -1 });
@@ -911,8 +1072,7 @@ internal static class Clipboard
                 }
                 else
                 {
-                    tempFile = Common.GetMyStorageDir();
-                    tempFile += Path.GetFileName(fileName);
+                    tempFile = Path.Combine(Common.GetMyStorageDir(), Path.GetFileName(fileName));
                     if (!TryCreateDestinationFile(tempFile))
                     {
                         Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_ERROR, -1, Common.ICON_ERROR, -1 });
@@ -957,10 +1117,18 @@ internal static class Clipboard
                 });
             }
 
-            if (!ReceivePayload(stream, m, dataSize, ReportProgress, destinationFile, lifetime))
+            if (!ReceivePayload(
+                    stream,
+                    m,
+                    dataSize,
+                    ReportProgress,
+                    destinationFile,
+                    lifetime,
+                    activeProgress != null ? bytes => activeProgress.ReportBytes(bytes) : null))
             {
                 Logger.Log($"Received incomplete file: expected {dataSize} bytes, wrote {m.Length} bytes.");
                 CloseDestinationFile();
+                FailOrCancelProgress(Loc.T("未能完整接收目标文件。", "Failed to receive the complete target file."));
                 Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_ERROR, -1, Common.ICON_ERROR, -1 });
                 Common.ShowToolTip(Loc.T("未能完整接收目标文件。", "Failed to receive the complete target file."), 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
                 return;
@@ -1022,6 +1190,7 @@ internal static class Clipboard
                 {
                     if (postAct.Equals("desktop", StringComparison.OrdinalIgnoreCase))
                     {
+                        activeProgress?.Complete(savingFolder);
                         toolTipText = Loc.F(
                             "已从 {2} 接收文件 {1}（{0}）！",
                             "{0} {1} received from {2}!",
@@ -1080,20 +1249,24 @@ internal static class Clipboard
         }
         catch (Exception e) when (IsConnectionCancellation(e, lifetime))
         {
+            FailOrCancelProgress(Loc.T("连接已断开。", "Connection closed."));
             Logger.LogDebug("Clipboard transfer ended with its connection.");
         }
         catch (ThreadAbortException)
         {
+            FailOrCancelProgress(Loc.T("传输已中止。", "Transfer aborted."));
             Logger.Log("The current thread is being aborted (3).");
         }
         catch (EndOfStreamException e)
         {
+            FailOrCancelProgress(Loc.T("未能完整接收目标文件。", "Failed to receive the complete target file."));
             Logger.Log($"{nameof(ReceiveAndProcessClipboardData)}: {Logger.FormatException(e)}");
             Common.SetToggleIcon(new int[Common.TOGGLE_ICONS_SIZE] { Common.ICON_ERROR, -1, Common.ICON_ERROR, -1 });
             Common.ShowToolTip(Loc.T("未能完整接收目标文件。", "Failed to receive the complete target file."), 1000, ToolTipIcon.Warning, Setting.Values.ShowClipNetStatus);
         }
         catch (Exception e)
         {
+            FailOrCancelProgress(e.Message);
             if (e is IOException)
             {
                 string log = $"{nameof(ReceiveAndProcessClipboardData)}: Exception accessing the socket: {e.InnerException?.GetType()}/{e.Message}. (This is expected when the remote machine closes the connection during desktop switch or reconnection.)";
@@ -1114,6 +1287,10 @@ internal static class Clipboard
         finally
         {
             CloseDestinationFile();
+            if (ownsProgressSession)
+            {
+                activeProgress?.Dispose();
+            }
         }
     }
 
@@ -1123,7 +1300,8 @@ internal static class Clipboard
         long expectedLength,
         Action reportProgress,
         ReceivedDestinationFile destinationFile = null,
-        CancellationToken lifetime = default)
+        CancellationToken lifetime = default,
+        Action<long> reportBytes = null)
     {
         Stream destination = destinationFile?.Stream ?? memoryDestination;
         byte[] buffer = ArrayPool<byte>.Shared.Rent(Common.NETWORK_STREAM_BUF_SIZE);
@@ -1131,6 +1309,7 @@ internal static class Clipboard
         {
             long receivedCount = 0;
             long lastReport = Environment.TickCount64;
+            long lastByteReport = lastReport;
             while (receivedCount < expectedLength)
             {
                 lifetime.ThrowIfCancellationRequested();
@@ -1144,10 +1323,19 @@ internal static class Clipboard
                 destination.Write(buffer, 0, read);
                 receivedCount += read;
                 long now = Environment.TickCount64;
-                if (receivedCount < expectedLength && now - lastReport >= 250)
+                if (receivedCount < expectedLength)
                 {
-                    reportProgress();
-                    lastReport = now;
+                    if (reportBytes != null && now - lastByteReport >= 80)
+                    {
+                        reportBytes(receivedCount);
+                        lastByteReport = now;
+                    }
+
+                    if (now - lastReport >= 250)
+                    {
+                        reportProgress();
+                        lastReport = now;
+                    }
                 }
             }
 
@@ -1160,6 +1348,7 @@ internal static class Clipboard
             }
 
             lifetime.ThrowIfCancellationRequested();
+            reportBytes?.Invoke(receivedCount);
             reportProgress();
             lifetime.ThrowIfCancellationRequested();
             if (destinationFile != null)
@@ -1364,9 +1553,9 @@ internal static class Clipboard
         return handShaken ? stream : null;
     }
 
-    internal static TcpClient ConnectToRemoteClipboardSocket(string remoteMachine, SocketStuff owner)
+    internal static TcpClient ConnectToRemoteClipboardSocket(string remoteMachine, SocketStuff owner, CancellationToken? overrideLifetime = null)
     {
-        CancellationToken lifetime = owner.ConnectionLifetime;
+        CancellationToken lifetime = overrideLifetime ?? owner.ConnectionLifetime;
         lifetime.ThrowIfCancellationRequested();
         TcpClient clipboardTcpClient = new(AddressFamily.InterNetworkV6);
         try

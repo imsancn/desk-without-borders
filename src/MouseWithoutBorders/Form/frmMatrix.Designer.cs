@@ -31,6 +31,13 @@ namespace MouseWithoutBorders
                     _logSearchTimer = null;
                 }
 
+                if (_pollingUiTimer != null)
+                {
+                    _pollingUiTimer.Stop();
+                    _pollingUiTimer.Dispose();
+                    _pollingUiTimer = null;
+                }
+
                 _toast?.Dispose();
                 _toast = null;
 

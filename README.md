@@ -8,7 +8,7 @@
 
 - 作者 / 维护者：[`imsancn`](https://github.com/imsancn)
 - 项目仓库：[`imsancn/desk-without-borders`](https://github.com/imsancn/desk-without-borders)
-- 当前版本：`v1.6.0`
+- 当前版本：`v1.7.0`
 - 开源协议：GPL-3.0（见 `LICENSE`；上游微软组件 MIT 声明见 `THIRD_PARTY_NOTICES.md`）
 - 目标平台：Windows 10 / 11（64 位 `win-x64`）
 - 工具链：`.NET 11 SDK`（`11.0.101`）
@@ -50,8 +50,8 @@
 
 | 版本目录 / 压缩包 | 目标机前置要求 | 特点 |
 | :--- | :--- | :--- |
-| `DWB-v1.6.0-x64-lite`（`.zip`：`DWB-v1.6.0-x64-lite.zip`，精简版） | 需安装 **.NET 11 Desktop Runtime (x64)** | 体积小巧，适合多台电脑已装运行库时使用 |
-| `DWB-v1.6.0-x64-full`（`.zip`：`DWB-v1.6.0-x64-full.zip`，完整版） | **零依赖** | 自带运行库，解压即用，适合拷贝到新电脑绿色运行 |
+| `DWB-v1.7.0-x64-lite`（`.zip`：`DWB-v1.7.0-x64-lite.zip`，精简版） | 需安装 **.NET 11 Desktop Runtime (x64)** | 体积小巧，适合多台电脑已装运行库时使用 |
+| `DWB-v1.7.0-x64-full`（`.zip`：`DWB-v1.7.0-x64-full.zip`，完整版） | **零依赖** | 自带运行库，解压即用，适合拷贝到新电脑绿色运行 |
 
 两个版本都包含以下 3 个可执行文件（共享同一目录，功能与性能完全一致）：
 - `DWB.exe`：主程序（系统托盘、设置窗口、配置向导、键鼠控制与网络通信）

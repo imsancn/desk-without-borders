@@ -2161,11 +2161,56 @@ namespace MouseWithoutBorders.Class
 
                 if (clientPushData)
                 {
-                    Clipboard.ReceiveAndProcessClipboardData(remoteEndPoint, stream, $"{postAction}", lifetime, version);
+                    using CancellationTokenSource transferCts = postAction == ClipboardPostAction.Desktop
+                        ? CancellationTokenSource.CreateLinkedTokenSource(lifetime)
+                        : null;
+                    CancellationToken effectiveLifetime = transferCts?.Token ?? lifetime;
+                    using IDisposable transferRegistration = transferCts != null
+                        ? transferCts.Token.Register(static state => ((Socket)state).Dispose(), s)
+                        : null;
+                    Action cancelAction = transferCts != null
+                        ? () =>
+                        {
+                            try
+                            {
+                                transferCts.Cancel();
+                            }
+                            catch (ObjectDisposedException)
+                            {
+                            }
+                        }
+                        : null;
+                    Clipboard.ReceiveAndProcessClipboardData(
+                        remoteEndPoint,
+                        stream,
+                        $"{postAction}",
+                        effectiveLifetime,
+                        version,
+                        ownerLifetime: lifetime,
+                        cancelTransfer: cancelAction);
                 }
                 else
                 {
-                    SendClipboardData(stream, remoteEndPoint);
+                    using CancellationTokenSource transferCts = postAction == ClipboardPostAction.Desktop
+                        ? CancellationTokenSource.CreateLinkedTokenSource(lifetime)
+                        : null;
+                    CancellationToken effectiveLifetime = transferCts?.Token ?? lifetime;
+                    using IDisposable transferRegistration = transferCts != null
+                        ? transferCts.Token.Register(static state => ((Socket)state).Dispose(), s)
+                        : null;
+                    Action cancelAction = transferCts != null
+                        ? () =>
+                        {
+                            try
+                            {
+                                transferCts.Cancel();
+                            }
+                            catch (ObjectDisposedException)
+                            {
+                            }
+                        }
+                        : null;
+                    SendClipboardData(stream, remoteEndPoint, postAction, effectiveLifetime, cancelAction);
                 }
             }
             catch (Exception e) when (Clipboard.IsConnectionCancellation(e, lifetime))
@@ -2178,10 +2223,16 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        internal void SendClipboardData(AuthenticatedStream ecStream, string remoteMachine)
+        internal void SendClipboardData(
+            AuthenticatedStream ecStream,
+            string remoteMachine,
+            ClipboardPostAction postAction = ClipboardPostAction.Other,
+            CancellationToken? transferLifetime = null,
+            Action cancelTransfer = null)
         {
+            CancellationToken effectiveLifetime = transferLifetime ?? ConnectionLifetime;
             var peer = FindRoute(MachineStuff.IdFromName(remoteMachine))?.Peer;
-            var pacer = new TransferPacer(peer, ConnectionLifetime);
+            var pacer = new TransferPacer(peer, effectiveLifetime);
             if (Common.RunWithNoAdminRight && Setting.Values.OneWayClipboardMode)
             {
                 return;
@@ -2220,6 +2271,8 @@ namespace MouseWithoutBorders.Class
                 {
                     string fileName = null;
                     FileStream leasedFileStream = null;
+                    long fileLength = -1;
+                    TransferProgressSession progressSession = null;
 
                     try
                     {
@@ -2254,7 +2307,8 @@ namespace MouseWithoutBorders.Class
                             }
                             else
                             {
-                                headerString = $"{leasedFileStream.Length}*{lastDragDropFile}";
+                                fileLength = leasedFileStream.Length;
+                                headerString = $"{fileLength}*{lastDragDropFile}";
                             }
                         }
                         else
@@ -2274,7 +2328,8 @@ namespace MouseWithoutBorders.Class
                                 else
                                 {
                                     fileName = lastDragDropFile;
-                                    headerString = $"{new FileInfo(fileName).Length}*{fileName}";
+                                    fileLength = new FileInfo(fileName).Length;
+                                    headerString = $"{fileLength}*{fileName}";
                                 }
                             }))
                             {
@@ -2284,27 +2339,84 @@ namespace MouseWithoutBorders.Class
 
                         Common.GetBytesU(headerString).CopyTo(header, 0);
 
+                        if (postAction == ClipboardPostAction.Desktop && fileLength >= 0 && (leasedFileStream != null || !string.IsNullOrEmpty(fileName)))
+                        {
+                            progressSession = TransferProgressTracker.BeginSession(
+                                TransferDirection.Sending,
+                                remoteMachine,
+                                Path.GetFileName(lastDragDropFile),
+                                fileLength,
+                                null,
+                                cancelTransfer);
+                        }
+
                         ecStream.Write(header, 0, header.Length);
 
-                        SendClipboardFilePayload(ecStream, leasedFileStream, fileName, ConnectionLifetime, pacer);
+                        bool sent = SendClipboardFilePayloadCore(
+                            ecStream,
+                            leasedFileStream,
+                            fileName,
+                            effectiveLifetime,
+                            pacer,
+                            progressSession != null ? bytes => progressSession.ReportBytes(bytes) : null);
+                        if (progressSession != null)
+                        {
+                            if (sent)
+                            {
+                                progressSession.Complete();
+                            }
+                            else if (effectiveLifetime.IsCancellationRequested && !ConnectionLifetime.IsCancellationRequested)
+                            {
+                                progressSession.Cancel();
+                            }
+                            else
+                            {
+                                progressSession.Fail(Localization.Loc.T("发送文件失败。", "Failed to send file."));
+                            }
+                        }
+                    }
+                    catch (Exception e) when (Clipboard.IsConnectionCancellation(e, effectiveLifetime))
+                    {
+                        if (effectiveLifetime.IsCancellationRequested && !ConnectionLifetime.IsCancellationRequested)
+                        {
+                            progressSession?.Cancel();
+                        }
+                        else
+                        {
+                            progressSession?.Fail(Localization.Loc.T("连接已断开。", "Connection closed."));
+                        }
+
+                        Logger.LogDebug("Clipboard file send canceled.");
                     }
                     catch (IOException e)
                     {
+                        progressSession?.Fail(e.Message);
                         string log = $"{nameof(SendClipboardData)}: Exception accessing the socket: {e.InnerException?.GetType()}/{e.Message}. (This is expected when the remote machine closes the connection during desktop switch or reconnection.)";
                         Logger.Log(log);
                     }
                     catch (SocketException e)
                     {
+                        progressSession?.Fail(e.Message);
                         string log = $"{nameof(SendClipboardData)}: {e.GetType()}/{e.Message}. This is expected when the connection is closed by the remote host.";
                         Logger.Log(log);
                     }
                     catch (ObjectDisposedException e)
                     {
+                        if (effectiveLifetime.IsCancellationRequested && !ConnectionLifetime.IsCancellationRequested)
+                        {
+                            progressSession?.Cancel();
+                        }
+                        else
+                        {
+                            progressSession?.Fail(Localization.Loc.T("连接已断开。", "Connection closed."));
+                        }
+
                         string log = $"{nameof(SendClipboardData)}: {e.GetType()}/{e.Message}. This is expected when the socket is disposed by a machine switch for ex..";
                         Logger.Log(log);
                     }
                     finally
                     {
+                        progressSession?.Dispose();
                         leasedFileStream?.Dispose();
                         Clipboard.CompleteLastDragDropFileSend(pathLease);
                     }
@@ -2342,27 +2454,34 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        internal static void SendClipboardFilePayload(AuthenticatedStream ecStream, Stream leasedFileStream, string fileName, CancellationToken lifetime = default, TransferPacer pacer = null)
+        internal static void SendClipboardFilePayload(AuthenticatedStream ecStream, Stream leasedFileStream, string fileName, CancellationToken lifetime = default, TransferPacer pacer = null, Action<long> reportBytes = null)
+        {
+            _ = SendClipboardFilePayloadCore(ecStream, leasedFileStream, fileName, lifetime, pacer, reportBytes);
+        }
+
+        private static bool SendClipboardFilePayloadCore(AuthenticatedStream ecStream, Stream leasedFileStream, string fileName, CancellationToken lifetime, TransferPacer pacer, Action<long> reportBytes)
         {
             // A diagnostic-only header must not authenticate as a successful empty file.
             bool sent = leasedFileStream != null
-                ? SendFileEx(ecStream, leasedFileStream, lifetime, pacer)
-                : !string.IsNullOrEmpty(fileName) && SendFile(ecStream, fileName, lifetime, pacer);
+                ? SendFileEx(ecStream, leasedFileStream, lifetime, pacer, reportBytes)
+                : !string.IsNullOrEmpty(fileName) && SendFile(ecStream, fileName, lifetime, pacer, reportBytes);
             if (sent)
             {
                 lifetime.ThrowIfCancellationRequested();
                 ecStream.CompleteWriting();
                 Logger.LogDebug("Clipboard file write completed.");
             }
+
+            return sent;
         }
 
-        private static bool SendFileEx(AuthenticatedStream ecStream, string fileName, CancellationToken lifetime, TransferPacer pacer)
+        private static bool SendFileEx(AuthenticatedStream ecStream, string fileName, CancellationToken lifetime, TransferPacer pacer, Action<long> reportBytes)
         {
             try
             {
                 using FileStream fileStream = new(fileName, FileMode.Open, FileAccess.Read,
                     FileShare.Read, Common.NETWORK_STREAM_BUF_SIZE, FileOptions.SequentialScan);
-                return SendFileEx(ecStream, fileStream, lifetime, pacer);
+                return SendFileEx(ecStream, fileStream, lifetime, pacer, reportBytes);
             }
             catch (Exception e)
             {
@@ -2370,11 +2489,11 @@ namespace MouseWithoutBorders.Class
             }
         }
 
-        private static bool SendFileEx(AuthenticatedStream ecStream, Stream fileStream, CancellationToken lifetime, TransferPacer pacer)
+        private static bool SendFileEx(AuthenticatedStream ecStream, Stream fileStream, CancellationToken lifetime, TransferPacer pacer, Action<long> reportBytes)
         {
             try
             {
-                WriteClipboardPayload(ecStream, fileStream, lifetime, pacer);
+                WriteClipboardPayload(ecStream, fileStream, lifetime, pacer, reportBytes);
                 return true;
             }
             catch (Exception e) when (Clipboard.IsConnectionCancellation(e, lifetime))
@@ -2404,7 +2523,7 @@ namespace MouseWithoutBorders.Class
             return false;
         }
 
-        private static bool SendFile(AuthenticatedStream ecStream, string fileName, CancellationToken lifetime, TransferPacer pacer)
+        private static bool SendFile(AuthenticatedStream ecStream, string fileName, CancellationToken lifetime, TransferPacer pacer, Action<long> reportBytes)
         {
             bool r = false;
 
@@ -2412,34 +2531,47 @@ namespace MouseWithoutBorders.Class
             {
                 if (fileName.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\" + Common.BinaryName + @"\ScreenCaptures\", StringComparison.CurrentCultureIgnoreCase))
                 {
-                    r = SendFileEx(ecStream, fileName, lifetime, pacer);
+                    r = SendFileEx(ecStream, fileName, lifetime, pacer, reportBytes);
                 }
             }
             else
             {
-                _ = Launch.ImpersonateLoggedOnUserAndDoSomething(() => { r = SendFileEx(ecStream, fileName, lifetime, pacer); });
+                _ = Launch.ImpersonateLoggedOnUserAndDoSomething(() => { r = SendFileEx(ecStream, fileName, lifetime, pacer, reportBytes); });
             }
 
             return r;
         }
 
-        internal static void WriteClipboardPayload(AuthenticatedStream destination, Stream source, CancellationToken lifetime, TransferPacer pacer)
+        internal static void WriteClipboardPayload(AuthenticatedStream destination, Stream source, CancellationToken lifetime, TransferPacer pacer, Action<long> reportBytes = null)
         {
             byte[] buffer = ArrayPool<byte>.Shared.Rent(Common.NETWORK_STREAM_BUF_SIZE);
             try
             {
+                long sentCount = 0;
+                long lastByteReport = Environment.TickCount64;
                 while (true)
                 {
                     lifetime.ThrowIfCancellationRequested();
                     int read = source.Read(buffer, 0, Common.NETWORK_STREAM_BUF_SIZE);
                     if (read == 0)
                     {
+                        reportBytes?.Invoke(sentCount);
                         return;
                     }
 
                     pacer?.BeforeWrite(read);
                     lifetime.ThrowIfCancellationRequested();
                     destination.Write(buffer.AsSpan(0, read));
+                    sentCount += read;
+                    if (reportBytes != null)
+                    {
+                        long now = Environment.TickCount64;
+                        if (now - lastByteReport >= 80)
+                        {
+                            reportBytes(sentCount);
+                            lastByteReport = now;
+                        }
+                    }
                 }
             }
             finally

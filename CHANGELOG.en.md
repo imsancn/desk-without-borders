@@ -4,6 +4,14 @@
 
 ---
 
+## v1.7.0
+
+1. **Mouse polling rate monitoring**: Added `PollingRateMonitor` and a 40×7 dot-matrix distribution card (`FluentPollingRateCard`) supporting live 125–8000 Hz readouts, automatic tier detection, within-`±10%` percentage stats, and quick stop with `Esc`, integrated into the floating performance overlay and diagnostic snapshot report.
+2. **Allow LAN ping probes (ICMPv4) setting**: Added a Windows Firewall ICMPv4 inbound echo rule toggle (`FirewallHelper`) under **Network & IP → Network Security** with multilingual rule matching and automatic UAC elevation to resolve "No ICMP reply" status in performance monitoring.
+3. **Expanded unit tests**: Added `PollingRateMeasurement` and `IcmpFirewallRuleMatching` unit tests.
+
+---
+
 ## v1.6.0
 
 1. **Service mode management**: Added `ServiceModeManager` to handle `DWB.Service` installation, start/stop lifecycle, and interactive user config resolution, plus improved service launching and theme/tray icon handling under SYSTEM/elevated sessions.

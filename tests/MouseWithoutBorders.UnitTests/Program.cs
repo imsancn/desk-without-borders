@@ -24,7 +24,8 @@ internal static partial class Program
             BufferedCuts, BurstDrain, TruncatedRecord, InterleavedMessageStream, LegacyClipboardReader, PasteOrdering,
             MoveBatchOrder, MoveBatchEdges, MoveBatchSubmission, MoveBatchPartialRead, MoveBatchBacklog, MoveBatchAbsoluteCoalescing, MoveBatchRetirementAndContention, QueuedMoveRecords,
             BulkPayloads, BulkCommitAndCancellation, PacingBudget, BulkWorkerIsolation,
-            LatestUiOnly, MessageSocketOptions, LatencyPercentiles, DiagnosticIntervals,
+            LatestUiOnly, MessageSocketOptions, LatencyPercentiles, DiagnosticIntervals, PollingRateMeasurement, IcmpFirewallRuleMatching,
+            FileTransferCachePathTests, TransferProgressTests, DiagnosticsRttFallback,
         ];
 
         if (args.Contains("--stress"))
@@ -78,6 +79,263 @@ internal static partial class Program
         Check(wrapped.Count == LatencyWindow.Capacity && wrapped.OverOneMs == 0 && wrapped.Max == 0);
         samples.Reset();
         Check(samples.Snapshot() == default && first.Count == 100);
+    }
+
+    private static void PollingRateMeasurement()
+    {
+        // 1. Tier snapping including geometric midpoints.
+        Check(PollingRateTracker.SnapToNominalTier(90) == 125);
+        Check(PollingRateTracker.SnapToNominalTier(125) == 125);
+        Check(PollingRateTracker.SnapToNominalTier(Math.Sqrt(125 * 250) - 1) == 125);
+        Check(PollingRateTracker.SnapToNominalTier(Math.Sqrt(125 * 250) + 1) == 250);
+        Check(PollingRateTracker.SnapToNominalTier(500) == 500);
+        Check(PollingRateTracker.SnapToNominalTier(1000) == 1000);
+        Check(PollingRateTracker.SnapToNominalTier(2000) == 2000);
+        Check(PollingRateTracker.SnapToNominalTier(4000) == 4000);
+        Check(PollingRateTracker.SnapToNominalTier(8000) == 8000);
+        Check(PollingRateTracker.SnapToNominalTier(10000) == 8000);
+
+        const long freq = 10_000_000; // 10 MHz synthetic clock (100 ns/tick)
+        static long FeedWindow(PollingRateTracker tracker, long start, double hz, int durationMs, bool isPhysical = true)
+        {
+            long step = (long)Math.Round(freq / hz);
+            int count = Math.Max(3, (int)Math.Floor(durationMs * hz / 1000.0));
+            long t = start;
+            for (int i = 0; i <= count; i++)
+            {
+                tracker.RecordRawMove(t, isPhysical);
+                t += step;
+            }
+
+            return t;
+        }
+
+        // 2. Accurate rate detection across standard tiers.
+        foreach (int targetHz in new[] { 125, 500, 1000, 4000, 8000 })
+        {
+            var tracker = new PollingRateTracker(freq);
+            tracker.Start(0);
+            long t = FeedWindow(tracker, 0, targetHz, 350);
+            var snap = tracker.GetSnapshot(t);
+            Check(snap.ReadingCount > 0, $"No readings at {targetHz} Hz");
+            Check(snap.NominalTierHz == targetHz, $"Expected tier {targetHz}, got {snap.NominalTierHz}");
+            Check(snap.AverageHz.HasValue && Math.Abs(snap.AverageHz.Value - targetHz) <= targetHz * 0.03,
+                $"Expected avg ~{targetHz}, got {snap.AverageHz}");
+            Check(snap.WithinTenPercentRatio >= 0.99, $"Expected ~100% within ±10% at {targetHz} Hz");
+        }
+
+        // 3. Screenshot scenario: 30 slow (~140 Hz) windows + 10 nominal (500 Hz) windows.
+        {
+            var tracker = new PollingRateTracker(freq);
+            tracker.Start(0);
+            long t = 0;
+            for (int i = 0; i < 30; i++)
+            {
+                t = FeedWindow(tracker, t, 140.0, 90);
+                t += freq * 60 / 1000; // 60 ms pause flushes window cleanly
+            }
+
+            for (int i = 0; i < 10; i++)
+            {
+                t = FeedWindow(tracker, t, 500.0, 90);
+                t += freq * 60 / 1000;
+            }
+
+            var snap = tracker.GetSnapshot(t);
+            Check(snap.ReadingCount == 40, $"Expected 40 readings, got {snap.ReadingCount}");
+            Check(snap.NominalTierHz == 500, $"Expected tier 500, got {snap.NominalTierHz}");
+            Check(Math.Abs(snap.WithinTenPercentRatio - 0.25) < 0.001, $"Expected 25% within ±10%, got {snap.WithinTenPercentRatio}");
+            Check(snap.Bins[0] == 30, $"Expected 30 readings in bin 0, got {snap.Bins[0]}");
+            int inRangeSum = 0;
+            for (int b = 10; b <= 29; b++)
+            {
+                inRangeSum += snap.Bins[b];
+            }
+
+            Check(inRangeSum == 10, $"Expected 10 readings in bins 10..29, got {inRangeSum}");
+            Check(snap.ReadingsPerDot == Math.Max(1, (snap.Bins.Max() + PollingRateTracker.MaxRows - 1) / PollingRateTracker.MaxRows));
+            Check(snap.LitDots.All(d => d >= 0 && d <= PollingRateTracker.MaxRows));
+            Check(snap.LitDots[0] > 0 && snap.LitDots[20] > 0);
+        }
+
+        // 4. Pause exclusion (> 50 ms gap doesn't deflate Hz) & stationary timeout (> 600 ms sets CurrentHz = 0).
+        {
+            var tracker = new PollingRateTracker(freq);
+            tracker.Start(0);
+            long t = FeedWindow(tracker, 0, 1000.0, 40);
+            t += freq * 120 / 1000; // 120 ms idle pause
+            t = FeedWindow(tracker, t, 1000.0, 40);
+            var activeSnap = tracker.GetSnapshot(t);
+            Check(activeSnap.ReadingCount >= 1);
+            Check(activeSnap.AverageHz.HasValue && Math.Abs(activeSnap.AverageHz.Value - 1000.0) <= 30.0,
+                $"Idle gap deflated Hz to {activeSnap.AverageHz}");
+            Check(activeSnap.CurrentHz.HasValue && activeSnap.CurrentHz.Value > 900.0);
+
+            var idleSnap = tracker.GetSnapshot(t + freq * 700 / 1000);
+            Check(idleSnap.CurrentHz == 0.0, $"Expected 0 Hz after idle timeout, got {idleSnap.CurrentHz}");
+            Check(idleSnap.Bins[0] == 0 && idleSnap.AverageHz.HasValue && Math.Abs(idleSnap.AverageHz.Value - 1000.0) <= 30.0,
+                "Stationary timeout must not emit 0 Hz bin");
+            var laterIdleSnap = tracker.GetSnapshot(t + freq * 2);
+            Check(laterIdleSnap.CurrentHz == 0.0 && laterIdleSnap.ReadingCount == idleSnap.ReadingCount,
+                "Continued idle polling must not emit additional readings");
+        }
+
+        // 5. Physical mouse priority over injected moves & fallback after > 500 ms.
+        {
+            var tracker = new PollingRateTracker(freq);
+            tracker.Start(0);
+            long t = FeedWindow(tracker, 0, 500.0, 120, isPhysical: true);
+            // Injected moves within 500 ms grace window must be ignored.
+            long injEnd = FeedWindow(tracker, t + freq * 100 / 1000, 1000.0, 120, isPhysical: false);
+            var snap1 = tracker.GetSnapshot(injEnd);
+            Check(snap1.NominalTierHz == 500, $"Injected moves broke physical priority: tier={snap1.NominalTierHz}");
+
+            // After > 500 ms without physical input, remote injected moves are accepted.
+            var trackerRemote = new PollingRateTracker(freq);
+            trackerRemote.Start(0);
+            long rStart = freq;
+            long rEnd = FeedWindow(trackerRemote, rStart, 1000.0, 220, isPhysical: false);
+            var snapRemote = trackerRemote.GetSnapshot(rEnd);
+            Check(snapRemote.ReadingCount > 0 && snapRemote.NominalTierHz == 1000,
+                $"Expected remote injected fallback at 1000 Hz, got count={snapRemote.ReadingCount}, tier={snapRemote.NominalTierHz}");
+
+            // After physical input stops for > 500 ms on tracker, injected moves are accepted.
+            long tAfterGrace = t + freq * 600 / 1000;
+            long tFallbackEnd = FeedWindow(tracker, tAfterGrace, 2000.0, 150, isPhysical: false);
+            var snapAfter = tracker.GetSnapshot(tFallbackEnd);
+            Check(snapAfter.PeakHz.HasValue && snapAfter.PeakHz.Value > 1800.0,
+                $"Expected injected fallback after grace period, peak={snapAfter.PeakHz}");
+        }
+
+        // 6. Stop() freezes CurrentHz to last non-zero reading & ignores subsequent events; Reset() keeps IsMeasuring.
+        {
+            var tracker = new PollingRateTracker(freq);
+            tracker.Start(0);
+            long t = FeedWindow(tracker, 0, 500.0, 200);
+            var beforeStop = tracker.GetSnapshot(t);
+            Check(beforeStop.IsMeasuring && beforeStop.CurrentHz.HasValue && beforeStop.CurrentHz.Value > 400.0);
+
+            tracker.Stop();
+            int countAtStop = tracker.GetSnapshot(t + freq).ReadingCount;
+            double? frozenHz = tracker.GetSnapshot(t + freq).CurrentHz;
+            Check(!tracker.IsMeasuring);
+            Check(frozenHz.HasValue && frozenHz.Value > 400.0, $"Stop() should freeze last non-zero Hz, got {frozenHz}");
+
+            // Events after Stop() must be ignored.
+            long t2 = FeedWindow(tracker, t + freq * 2, 2000.0, 200);
+            var afterIgnored = tracker.GetSnapshot(t2);
+            Check(afterIgnored.ReadingCount == countAtStop, "Events after Stop() must be ignored");
+            Check(afterIgnored.CurrentHz == frozenHz);
+
+            // Reset() clears readings while keeping IsMeasuring unchanged.
+            tracker.Start(t2);
+            long t3 = FeedWindow(tracker, t2, 1000.0, 150);
+            Check(tracker.GetSnapshot(t3).ReadingCount > 0 && tracker.IsMeasuring);
+            tracker.Reset();
+            var resetSnap = tracker.GetSnapshot(t3);
+            Check(resetSnap.IsMeasuring, "Reset() must preserve IsMeasuring");
+            Check(resetSnap.ReadingCount == 0 && resetSnap.CurrentHz == null && resetSnap.NominalTierHz == null);
+        }
+    }
+
+    private static void IcmpFirewallRuleMatching()
+    {
+        // CLI command parsing
+        Check(FirewallHelper.TryParseCliCommand("SetIcmpFirewall:1", out bool en1) && en1);
+        Check(FirewallHelper.TryParseCliCommand("seticmpfirewall:0", out bool en0) && !en0);
+        Check(!FirewallHelper.TryParseCliCommand("SetIcmpFirewall:2", out _));
+        Check(!FirewallHelper.TryParseCliCommand("ServiceStart", out _));
+        Check(!FirewallHelper.TryParseCliCommand(null, out _));
+
+        // Positive rule matches
+        Check(FirewallHelper.IsTargetIcmpEchoInRule("文件和打印机共享(回显请求 - ICMPv4-In)", "@FirewallAPI.dll,-28502", 1, 1, 1, "8:*"));
+        Check(FirewallHelper.IsTargetIcmpEchoInRule("File and Printer Sharing (Echo Request - ICMPv4-In)", "@FirewallAPI.dll,-28502", 1, 1, 1, "8:*"));
+        Check(FirewallHelper.IsTargetIcmpEchoInRule("檔案及印表機共用 (回應要求 - ICMPv4-In)", "檔案及印表機共用", 1, 1, 1, "8:*"));
+        Check(FirewallHelper.IsTargetIcmpEchoInRule(FirewallHelper.FallbackRuleName, string.Empty, 1, 1, 1, "8"));
+
+        // ICMPv6 positive rule matches
+        Check(FirewallHelper.IsTargetIcmpV6EchoInRule("文件和打印机共享(回显请求 - ICMPv6-In)", "@FirewallAPI.dll,-28502", 58, 1, 1, "128:*"));
+        Check(FirewallHelper.IsTargetIcmpV6EchoInRule("File and Printer Sharing (Echo Request - ICMPv6-In)", "@FirewallAPI.dll,-28502", 58, 1, 1, "128:*"));
+        Check(FirewallHelper.IsTargetIcmpV6EchoInRule("檔案及印表機共用 (回應要求 - ICMPv6-In)", "檔案及印表機共用", 58, 1, 1, "128:*"));
+        Check(FirewallHelper.IsTargetIcmpV6EchoInRule(FirewallHelper.FallbackRuleNameV6, string.Empty, 58, 1, 1, "128"));
+        Check(FirewallHelper.IsAnyTargetIcmpEchoInRule("文件和打印机共享(回显请求 - ICMPv4-In)", "@FirewallAPI.dll,-28502", 1, 1, 1, "8:*"));
+        Check(FirewallHelper.IsAnyTargetIcmpEchoInRule("文件和打印机共享(回显请求 - ICMPv6-In)", "@FirewallAPI.dll,-28502", 58, 1, 1, "128:*"));
+
+        // Negative rule matches
+        Check(!FirewallHelper.IsTargetIcmpEchoInRule("文件和打印机共享(回显请求 - ICMPv6-In)", "@FirewallAPI.dll,-28502", 58, 1, 1, "128:*"));
+        Check(!FirewallHelper.IsTargetIcmpEchoInRule("文件和打印机共享(回显请求 - ICMPv4-Out)", "@FirewallAPI.dll,-28502", 1, 2, 1, "8:*"));
+        Check(!FirewallHelper.IsTargetIcmpEchoInRule("文件和打印机共享(回显请求 - ICMPv4-In)", "@FirewallAPI.dll,-28502", 1, 1, 0, "8:*"));
+        Check(!FirewallHelper.IsTargetIcmpEchoInRule("文件和打印机共享(回显请求 - ICMPv4-In)", "@FirewallAPI.dll,-28502", 1, 1, 1, "3:*"));
+        Check(!FirewallHelper.IsTargetIcmpEchoInRule("核心网络诊断 - ICMP 目标不可达(ICMPv4-In)", "@FirewallAPI.dll,-25000", 1, 1, 1, "8:*"));
+        Check(!FirewallHelper.IsTargetIcmpV6EchoInRule("文件和打印机共享(回显请求 - ICMPv6-Out)", "@FirewallAPI.dll,-28502", 58, 2, 1, "128:*"));
+        Check(!FirewallHelper.IsTargetIcmpV6EchoInRule("文件和打印机共享(回显请求 - ICMPv6-In)", "@FirewallAPI.dll,-28502", 58, 1, 0, "128:*"));
+        Check(!FirewallHelper.IsTargetIcmpV6EchoInRule("文件和打印机共享(回显请求 - ICMPv6-In)", "@FirewallAPI.dll,-28502", 58, 1, 1, "129:*"));
+        Check(!FirewallHelper.IsTargetIcmpV6EchoInRule("核心网络诊断 - ICMP 回显请求(ICMPv6-In)", "@FirewallAPI.dll,-27000", 58, 1, 1, "128:*"));
+        Check(!FirewallHelper.IsAnyTargetIcmpEchoInRule("核心网络诊断 - ICMP 回显请求(ICMPv6-In)", "@FirewallAPI.dll,-27000", 58, 1, 1, "128:*"));
+
+        // Profile activity check
+        Check(!FirewallHelper.IsRuleActiveForProfiles(false, int.MaxValue, 2));
+        Check(FirewallHelper.IsRuleActiveForProfiles(true, 2, 2));
+        Check(!FirewallHelper.IsRuleActiveForProfiles(true, 2, 4));
+        Check(FirewallHelper.IsRuleActiveForProfiles(true, int.MaxValue, 4));
+        Check(FirewallHelper.IsRuleActiveForProfiles(true, 2, 0));
+    }
+
+    private static void DiagnosticsRttFallback()
+    {
+        var linkLocal = System.Net.IPAddress.Parse("fe80::1234:5678:9abc:def0");
+        var globalV6 = System.Net.IPAddress.Parse("2001:db8::1");
+        var mappedV4 = System.Net.IPAddress.Parse("::ffff:192.168.22.17");
+        var ipv4 = System.Net.IPAddress.Parse("192.168.22.17");
+
+        var ordered = PerformanceDiagnostics.OrderPingCandidates(
+        [
+            null,
+            System.Net.IPAddress.Any,
+            System.Net.IPAddress.IPv6Any,
+            System.Net.IPAddress.Loopback,
+            System.Net.IPAddress.IPv6Loopback,
+            linkLocal,
+            globalV6,
+            mappedV4,
+            ipv4,
+        ]);
+
+        Check(ordered.Count == 3, $"Expected 3 unique candidates, got {ordered.Count}");
+        Check(ordered[0].Equals(ipv4), $"Expected IPv4 first, got {ordered[0]}");
+        Check(ordered[1].Equals(globalV6), $"Expected global IPv6 second, got {ordered[1]}");
+        Check(ordered[2].Equals(linkLocal), $"Expected link-local IPv6 third, got {ordered[2]}");
+
+        var restrictedPing = new PerformanceDiagnostics.PingSnapshot
+        {
+            LastRttMs = null,
+            Status = "ICMP 未响应",
+            IsIcmpRestricted = true,
+        };
+        var tcpStats = new PerformanceDiagnostics.TcpRttSnapshot
+        {
+            LastRttMs = 3.5,
+            AvgRttMs = 3.2,
+            MaxRttMs = 5.1,
+            JitterMs = 0.8,
+        };
+
+        var fallback = PerformanceDiagnostics.ResolveRtt(restrictedPing, tcpStats);
+        Check(fallback.IsTcpFallback && fallback.LastRttMs == 3.5 && fallback.MaxRttMs == 5.1 && fallback.JitterMs == 0.8);
+
+        var okPing = new PerformanceDiagnostics.PingSnapshot
+        {
+            LastRttMs = 2.0,
+            AvgRttMs = 2.1,
+            MaxRttMs = 4.0,
+            JitterMs = 0.4,
+            Status = "正常",
+        };
+        var recovered = PerformanceDiagnostics.ResolveRtt(okPing, tcpStats);
+        Check(!recovered.IsTcpFallback && recovered.LastRttMs == 2.0 && recovered.MaxRttMs == 4.0 && recovered.JitterMs == 0.4);
+
+        var none = PerformanceDiagnostics.ResolveRtt(restrictedPing, default);
+        Check(!none.LastRttMs.HasValue && none.IsIcmpRestricted && !none.IsTcpFallback);
     }
 
     private static void WireLayout()

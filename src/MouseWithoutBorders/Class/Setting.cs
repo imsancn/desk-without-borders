@@ -259,8 +259,11 @@ namespace MouseWithoutBorders.Class
             var next = settings.Properties;
             next.ThemeMode ??= new StringProperty("System");
             next.Language ??= new StringProperty("System");
+            next.FileTransferCachePath ??= new StringProperty(string.Empty);
+            next.DebugOverlayOpacity ??= new IntProperty(94);
+            next.DebugOverlayTopMost ??= new BoolProperty(true);
             string previousTheme, nextTheme, previousLang, nextLang;
-            bool debugChanged, debugMode, matrixChanged, sendMatrix, hideCursor;
+            bool debugChanged, debugMode, overlayPrefsChanged, matrixChanged, sendMatrix, hideCursor;
             lock (_loadingSettingsLock)
             {
                 // File IO and deserialization raced a local edit. The editor owns
@@ -287,6 +290,9 @@ namespace MouseWithoutBorders.Class
                 nextLang = AppLanguageExtensions.Normalize(next.Language?.Value);
                 debugMode = next.DebugMode;
                 debugChanged = previous.DebugMode != debugMode;
+                overlayPrefsChanged =
+                    previous.DebugOverlayOpacity?.Value != next.DebugOverlayOpacity.Value ||
+                    previous.DebugOverlayTopMost?.Value != next.DebugOverlayTopMost.Value;
                 hideCursor = previous.DrawMouseCursor && !next.DrawMouseCursor;
                 matrixChanged = !previous.MachineMatrixString.SequenceEqual(next.MachineMatrixString);
                 sendMatrix = matrixChanged || previous.WrapMouse != next.WrapMouse || previous.MatrixOneRow != next.MatrixOneRow;
@@ -307,6 +313,11 @@ namespace MouseWithoutBorders.Class
             if (debugChanged)
             {
                 PerformanceDiagnostics.SetEnabled(debugMode);
+            }
+
+            if (overlayPrefsChanged)
+            {
+                FrmDebugOverlay.ApplySettingsIfVisible();
             }
 
             if (hideCursor)
@@ -549,6 +560,34 @@ namespace MouseWithoutBorders.Class
                     if (!string.Equals(current, normalized, StringComparison.Ordinal))
                     {
                         _properties.Language = new StringProperty(normalized);
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
+                }
+            }
+        }
+
+        internal string FileTransferCachePath
+        {
+            get
+            {
+                lock (_loadingSettingsLock)
+                {
+                    return FileTransferPathHelper.NormalizeConfiguredPath(_properties?.FileTransferCachePath?.Value);
+                }
+            }
+
+            set
+            {
+                string normalized = FileTransferPathHelper.NormalizeConfiguredPath(value);
+                lock (_loadingSettingsLock)
+                {
+                    string current = FileTransferPathHelper.NormalizeConfiguredPath(_properties?.FileTransferCachePath?.Value);
+                    if (!string.Equals(current, normalized, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _properties.FileTransferCachePath = new StringProperty(normalized);
                         if (!PauseInstantSaving)
                         {
                             SaveSettings();
@@ -1755,6 +1794,61 @@ namespace MouseWithoutBorders.Class
                 if (changed)
                 {
                     PerformanceDiagnostics.SetEnabled(value);
+                }
+            }
+        }
+
+        internal int DebugOverlayOpacity
+        {
+            get
+            {
+                lock (_loadingSettingsLock)
+                {
+                    return Math.Clamp(_properties?.DebugOverlayOpacity?.Value ?? 94, 25, 100);
+                }
+            }
+
+            set
+            {
+                int clamped = Math.Clamp(value, 25, 100);
+                lock (_loadingSettingsLock)
+                {
+                    int current = Math.Clamp(_properties?.DebugOverlayOpacity?.Value ?? 94, 25, 100);
+                    if (current != clamped)
+                    {
+                        _properties.DebugOverlayOpacity = new IntProperty(clamped);
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
+                }
+            }
+        }
+
+        internal bool DebugOverlayTopMost
+        {
+            get
+            {
+                lock (_loadingSettingsLock)
+                {
+                    return _properties?.DebugOverlayTopMost?.Value ?? true;
+                }
+            }
+
+            set
+            {
+                lock (_loadingSettingsLock)
+                {
+                    bool current = _properties?.DebugOverlayTopMost?.Value ?? true;
+                    if (current != value)
+                    {
+                        _properties.DebugOverlayTopMost = new BoolProperty(value);
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
                 }
             }
         }

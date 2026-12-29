@@ -62,6 +62,12 @@ namespace Microsoft.PowerToys.Settings.UI.Library
         public bool DebugMode { get; set; }
 
         [CmdConfigureIgnore]
+        public IntProperty DebugOverlayOpacity { get; set; }
+
+        [CmdConfigureIgnore]
+        public BoolProperty DebugOverlayTopMost { get; set; }
+
+        [CmdConfigureIgnore]
         public BoolProperty AllowNonConsoleSessions { get; set; }
 
         [JsonConverter(typeof(BoolPropertyJsonConverter))]
@@ -75,6 +81,8 @@ namespace Microsoft.PowerToys.Settings.UI.Library
 
         [JsonConverter(typeof(BoolPropertyJsonConverter))]
         public bool TransferFile { get; set; }
+
+        public StringProperty FileTransferCachePath { get; set; }
 
         [JsonConverter(typeof(BoolPropertyJsonConverter))]
         public bool HideMouseAtScreenEdge { get; set; }
@@ -200,6 +208,7 @@ namespace Microsoft.PowerToys.Settings.UI.Library
             WrapMouse = true;
             ShareClipboard = true;
             TransferFile = true;
+            FileTransferCachePath = new StringProperty(string.Empty);
             HideMouseAtScreenEdge = true;
             DrawMouseCursor = true;
             ValidateRemoteMachineIP = false;
@@ -215,6 +224,8 @@ namespace Microsoft.PowerToys.Settings.UI.Library
             UseService = false;
             RunAsAdministrator = false;
             DebugMode = false;
+            DebugOverlayOpacity = new IntProperty(94);
+            DebugOverlayTopMost = new BoolProperty(true);
 
             DisableEasyMouseWhenForegroundWindowIsFullscreen = true;
             EasyMouseFullscreenSwitchBlockExcludedApps = new GenericProperty<HashSet<string>>(new HashSet<string>(StringComparer.OrdinalIgnoreCase));

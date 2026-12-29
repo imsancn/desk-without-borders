@@ -10,6 +10,7 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,6 +43,8 @@ internal sealed class PeerMetricSnapshot
     internal double? MaxRttMs { get; init; }
 
     internal double? JitterMs { get; init; }
+
+    internal bool UsingTcpRttFallback { get; init; }
 
     internal int PingTimeouts { get; init; }
 
@@ -108,6 +111,8 @@ internal sealed class PerformanceSnapshot
 
     internal double? JitterMs { get; init; }
 
+    internal bool UsingTcpRttFallback { get; init; }
+
     private readonly string _rttStatusText;
 
     internal string RttStatusText
@@ -139,6 +144,8 @@ internal sealed class PerformanceSnapshot
     internal LatencySnapshot HookLatency { get; init; }
 
     internal LatencySnapshot RawLatency { get; init; }
+
+    internal PollingRateSnapshot PollingRate { get; init; } = PollingRateSnapshot.Empty;
 
     internal double HookAvgMs { get; init; }
 
@@ -199,13 +206,15 @@ internal sealed class PerformanceSnapshot
         sb.AppendLine("========================================");
         if (CurrentRttMs.HasValue)
         {
+            string sourceTag = UsingTcpRttFallback ? Loc.T(" (TCP 估算)", " (TCP est.)") : string.Empty;
             sb.AppendLine(Loc.F(
-                "网络延迟 (RTT): 当前 {0:F1} ms | 均值 {1:F1} ms | 峰值 {2:F1} ms | 抖动 {3:F1} ms",
-                "Latency (RTT):  cur {0:F1} ms | avg {1:F1} ms | peak {2:F1} ms | jitter {3:F1} ms",
+                "网络延迟 (RTT): 当前 {0:F1} ms | 均值 {1:F1} ms | 峰值 {2:F1} ms | 抖动 {3:F1} ms{4}",
+                "Latency (RTT):  cur {0:F1} ms | avg {1:F1} ms | peak {2:F1} ms | jitter {3:F1} ms{4}",
                 CurrentRttMs.Value,
                 AvgRttMs ?? CurrentRttMs.Value,
                 MaxRttMs ?? CurrentRttMs.Value,
-                JitterMs ?? 0));
+                JitterMs ?? 0,
+                sourceTag));
         }
         else
         {
@@ -245,6 +254,19 @@ internal sealed class PerformanceSnapshot
             UsingWinRtInjector ? "WinRT" : "SendInput"));
         AppendLatency(Loc.T("低级鼠标钩子", "Low-level mouse hook"), HookLatency);
         AppendLatency("Raw Input", RawLatency);
+        if (PollingRate is { ReadingCount: > 0 } pr)
+        {
+            sb.AppendLine(Loc.F(
+                "鼠标回报率:     实时 {0:F0} Hz | 识别档位 {1} Hz | ±10%内 {2:F0}% | 均值 {3:F0} Hz | 峰值 {4:F0} Hz ({5} 次读数)",
+                "Polling Rate:   live {0:F0} Hz | tier {1} Hz | within ±10% {2:F0}% | avg {3:F0} Hz | peak {4:F0} Hz ({5} readings)",
+                pr.CurrentHz ?? 0,
+                pr.NominalTierHz ?? 0,
+                pr.WithinTenPercentRatio * 100.0,
+                pr.AverageHz ?? 0,
+                pr.PeakHz ?? 0,
+                pr.ReadingCount));
+        }
+
         sb.AppendLine(Loc.F(
             "收发速率:       TX {0}/s (鼠标 {1}, 键盘 {2}) | RX {3}/s (鼠标 {4}, 键盘 {5}) | 去重 {6}/s | 无效包 {7}",
             "Throughput:     TX {0}/s (mouse {1}, key {2}) | RX {3}/s (mouse {4}, key {5}) | dup {6}/s | invalid {7}",
@@ -399,6 +421,7 @@ internal static class PerformanceDiagnostics
             }
             else
             {
+                PollingRateMonitor.Stop();
                 toStop = _samplerCts;
                 _samplerCts = null;
             }
@@ -454,6 +477,7 @@ internal static class PerformanceDiagnostics
         Interlocked.Exchange(ref _rxBacklogMaxBytes, 0);
         HookLatency.Reset();
         RawLatency.Reset();
+        PollingRateMonitor.Reset();
         Interlocked.Exchange(ref _hookCount, 0);
         Interlocked.Exchange(ref _hookTicksSum, 0);
         Interlocked.Exchange(ref _hookTicksMax, 0);
@@ -664,6 +688,7 @@ internal static class PerformanceDiagnostics
                     group.ServerConnected = true;
                 }
 
+                IPAddress remoteEpAddr = null;
                 IPAddress addr = t.Address;
                 int available = 0;
                 int sendBuf = 0;
@@ -673,7 +698,7 @@ internal static class PerformanceDiagnostics
                     var sock = t.BackingSocket;
                     if (sock != null)
                     {
-                        addr ??= (sock.RemoteEndPoint as IPEndPoint)?.Address;
+                        remoteEpAddr = (sock.RemoteEndPoint as IPEndPoint)?.Address;
                         available = sock.Available + t.MessageStream.BufferedBytes + t.Frames.BufferedBytes;
                         sendBuf = sock.SendBufferSize;
                         recvBuf = sock.ReceiveBufferSize;
@@ -688,7 +713,16 @@ internal static class PerformanceDiagnostics
                     // Socket may close concurrently.
                 }
 
-                group.IpAddress ??= SocketStuff.NormalizePeerAddress(addr);
+                if (remoteEpAddr != null)
+                {
+                    group.CandidateIps.Add(remoteEpAddr);
+                }
+
+                if (addr != null)
+                {
+                    group.CandidateIps.Add(addr);
+                }
+
                 group.RxBacklogBytes += Math.Max(0, available);
                 group.SendBufferBytes = Math.Max(group.SendBufferBytes, sendBuf);
                 group.ReceiveBufferBytes = Math.Max(group.ReceiveBufferBytes, recvBuf);
@@ -699,13 +733,38 @@ internal static class PerformanceDiagnostics
         var pingTasks = new List<Task>();
         foreach (SocketGroupSample group in peerSamples.Values)
         {
+            if (SocketStuff.TryGetKnownPeerAddress(group.MachineName, out IPAddress knownIp))
+            {
+                group.CandidateIps.Add(knownIp);
+            }
+
+            AddName2IpCandidates(group.MachineName, group.CandidateIps);
+
+            IReadOnlyList<IPAddress> orderedCandidates = OrderPingCandidates(group.CandidateIps);
+            group.OrderedCandidates = orderedCandidates;
+            group.IpAddress = orderedCandidates.Count > 0 ? orderedCandidates[0] : null;
+
             PeerAccumulator acc = PeerStats.GetOrAdd(group.MachineName, static _ => new PeerAccumulator());
             UpdateMax(ref acc.MaxRxBacklogBytes, group.RxBacklogBytes);
             UpdateMax(ref _rxBacklogMaxBytes, group.RxBacklogBytes);
 
-            if (group.IpAddress != null)
+            double? tcpRttMs = null;
+            foreach (var (_, tcp) in group.TcpConnections)
             {
-                pingTasks.Add(PingPeerAsync(group.IpAddress, acc, ct));
+                if (tcp.RttMs is double ms && ms > 0 && (!tcpRttMs.HasValue || ms < tcpRttMs.Value))
+                {
+                    tcpRttMs = ms;
+                }
+            }
+
+            if (tcpRttMs.HasValue)
+            {
+                acc.RecordTcpRtt(tcpRttMs.Value);
+            }
+
+            if (orderedCandidates.Count > 0)
+            {
+                pingTasks.Add(PingPeerAsync(orderedCandidates, acc, ct));
             }
         }
 
@@ -725,6 +784,7 @@ internal static class PerformanceDiagnostics
         double? bestAvgRtt = null;
         double? bestMaxRtt = null;
         double? bestJitter = null;
+        bool bestUsingTcpFallback = false;
         int totalRxBacklog = 0;
         bool anyIcmpBlocked = false;
 
@@ -732,19 +792,22 @@ internal static class PerformanceDiagnostics
         {
             PeerAccumulator acc = PeerStats.GetOrAdd(group.MachineName, static _ => new PeerAccumulator());
             PingSnapshot pingSnap = acc.GetPingSnapshot();
+            TcpRttSnapshot tcpSnap = acc.GetTcpRttSnapshot();
+            RttDisplaySnapshot resolved = ResolveRtt(pingSnap, tcpSnap);
 
             totalRxBacklog += group.RxBacklogBytes;
-            if (pingSnap.LastRttMs.HasValue)
+            if (resolved.LastRttMs.HasValue)
             {
-                if (!bestCurrentRtt.HasValue || pingSnap.LastRttMs.Value > bestCurrentRtt.Value)
+                if (!bestCurrentRtt.HasValue || resolved.LastRttMs.Value > bestCurrentRtt.Value)
                 {
-                    bestCurrentRtt = pingSnap.LastRttMs.Value;
-                    bestAvgRtt = pingSnap.AvgRttMs;
-                    bestMaxRtt = pingSnap.MaxRttMs;
-                    bestJitter = pingSnap.JitterMs;
+                    bestCurrentRtt = resolved.LastRttMs.Value;
+                    bestAvgRtt = resolved.AvgRttMs;
+                    bestMaxRtt = resolved.MaxRttMs;
+                    bestJitter = resolved.JitterMs;
+                    bestUsingTcpFallback = resolved.IsTcpFallback;
                 }
             }
-            else if (pingSnap.IsIcmpRestricted)
+            else if (resolved.IsIcmpRestricted)
             {
                 anyIcmpBlocked = true;
             }
@@ -757,12 +820,13 @@ internal static class PerformanceDiagnostics
                 ServerConnected = group.ServerConnected,
                 ConnectionCount = group.ConnectionCount,
                 TcpConnections = group.TcpConnections,
-                LastRttMs = pingSnap.LastRttMs,
-                AvgRttMs = pingSnap.AvgRttMs,
-                MaxRttMs = pingSnap.MaxRttMs,
-                JitterMs = pingSnap.JitterMs,
+                LastRttMs = resolved.LastRttMs,
+                AvgRttMs = resolved.AvgRttMs,
+                MaxRttMs = resolved.MaxRttMs,
+                JitterMs = resolved.JitterMs,
+                UsingTcpRttFallback = resolved.IsTcpFallback,
                 PingTimeouts = pingSnap.Timeouts,
-                PingStatus = pingSnap.Status,
+                PingStatus = resolved.Status,
                 RxBacklogBytes = group.RxBacklogBytes,
                 RxBacklogFrames = group.RxBacklogBytes / WireFrameBytes,
                 MaxRxBacklogBytes = (int)Math.Min(int.MaxValue, Interlocked.Read(ref acc.MaxRxBacklogBytes)),
@@ -844,7 +908,7 @@ internal static class PerformanceDiagnostics
         }
 
         string rttStatusText = bestCurrentRtt.HasValue
-            ? Loc.T("正常", "OK")
+            ? (bestUsingTcpFallback ? Loc.T("TCP 估算", "TCP est.") : Loc.T("正常", "OK"))
             : peerSnapshots.Count == 0
                 ? Loc.T("等待设备连接", "Waiting for peers")
                 : anyIcmpBlocked
@@ -858,6 +922,7 @@ internal static class PerformanceDiagnostics
             AvgRttMs = bestAvgRtt,
             MaxRttMs = bestMaxRtt,
             JitterMs = bestJitter,
+            UsingTcpRttFallback = bestUsingTcpFallback,
             RttStatusText = rttStatusText,
             RxBacklogBytes = totalRxBacklog,
             RxBacklogFrames = totalRxFrames,
@@ -870,6 +935,7 @@ internal static class PerformanceDiagnostics
             SendErrors = Interlocked.Read(ref _sendErrors),
             HookLatency = HookLatency.Snapshot(),
             RawLatency = RawLatency.Snapshot(),
+            PollingRate = PollingRateMonitor.GetSnapshot(),
             HookAvgMs = hookAvgMs,
             HookMaxMs = hookMaxMs,
             UsingHookFallback = Common.Hook?.IsUsingHookDeltaFallback ?? false,
@@ -901,29 +967,140 @@ internal static class PerformanceDiagnostics
         return new PerfHistoryPoint(rttMs, sendMs, (int)(peakBytes / WireFrameBytes), packetsPerSecond);
     }
 
-    private static async Task PingPeerAsync(IPAddress ip, PeerAccumulator acc, CancellationToken ct)
+    internal static IReadOnlyList<IPAddress> OrderPingCandidates(IEnumerable<IPAddress> candidates)
     {
-        if (ct.IsCancellationRequested || ip == null)
+        if (candidates == null)
+        {
+            return Array.Empty<IPAddress>();
+        }
+
+        var seen = new HashSet<IPAddress>();
+        var list = new List<IPAddress>();
+        foreach (IPAddress raw in candidates)
+        {
+            IPAddress norm = SocketStuff.NormalizePeerAddress(raw);
+            if (norm == null ||
+                norm.Equals(IPAddress.Any) ||
+                norm.Equals(IPAddress.IPv6Any) ||
+                IPAddress.IsLoopback(norm))
+            {
+                continue;
+            }
+
+            if (seen.Add(norm))
+            {
+                list.Add(norm);
+            }
+        }
+
+        list.Sort(static (a, b) => CandidateRank(a).CompareTo(CandidateRank(b)));
+        return list;
+
+        static int CandidateRank(IPAddress addr) => addr.AddressFamily == AddressFamily.InterNetwork
+            ? 0
+            : addr.IsIPv6LinkLocal
+                ? 2
+                : 1;
+    }
+
+    internal static RttDisplaySnapshot ResolveRtt(PingSnapshot ping, TcpRttSnapshot tcp)
+    {
+        if (ping.LastRttMs.HasValue)
+        {
+            return new RttDisplaySnapshot
+            {
+                LastRttMs = ping.LastRttMs,
+                AvgRttMs = ping.AvgRttMs,
+                MaxRttMs = ping.MaxRttMs,
+                JitterMs = ping.JitterMs,
+                IsTcpFallback = false,
+                Status = ping.Status,
+            };
+        }
+
+        if (tcp.LastRttMs.HasValue)
+        {
+            return new RttDisplaySnapshot
+            {
+                LastRttMs = tcp.LastRttMs,
+                AvgRttMs = tcp.AvgRttMs,
+                MaxRttMs = tcp.MaxRttMs,
+                JitterMs = tcp.JitterMs,
+                IsTcpFallback = true,
+                Status = Loc.T("TCP 估算", "TCP est."),
+            };
+        }
+
+        return new RttDisplaySnapshot
+        {
+            LastRttMs = null,
+            Status = ping.Status,
+            IsIcmpRestricted = ping.IsIcmpRestricted,
+        };
+    }
+
+    private static void AddName2IpCandidates(string machineName, List<IPAddress> target)
+    {
+        if (string.IsNullOrWhiteSpace(machineName))
         {
             return;
         }
 
-        try
+        string mapping = Setting.Values.Name2IP;
+        if (string.IsNullOrWhiteSpace(mapping))
         {
-            using var ping = new Ping();
-            PingReply reply = await ping.SendPingAsync(ip, PingTimeoutMs).ConfigureAwait(false);
-            if (reply.Status == IPStatus.Success)
+            return;
+        }
+
+        string[] lines = mapping.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (string line in lines)
+        {
+            string[] parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 &&
+                parts[0].Equals(machineName, StringComparison.OrdinalIgnoreCase) &&
+                IPAddress.TryParse(parts[1], out IPAddress parsed))
             {
-                acc.RecordPingSuccess(reply.RoundtripTime);
-            }
-            else
-            {
-                acc.RecordPingFailure();
+                target.Add(parsed);
             }
         }
-        catch
+    }
+
+    private static async Task PingPeerAsync(IReadOnlyList<IPAddress> candidates, PeerAccumulator acc, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || candidates == null || candidates.Count == 0)
         {
-            acc.RecordPingFailure();
+            return;
+        }
+
+        string lastFailure = null;
+        foreach (IPAddress ip in candidates)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            try
+            {
+                using var ping = new Ping();
+                PingReply reply = await ping.SendPingAsync(ip, PingTimeoutMs).ConfigureAwait(false);
+                if (reply.Status == IPStatus.Success)
+                {
+                    acc.RecordPingSuccess(reply.RoundtripTime);
+                    return;
+                }
+
+                lastFailure = $"{ip}: {reply.Status}";
+            }
+            catch (Exception ex)
+            {
+                lastFailure = $"{ip}: {ex.Message}";
+            }
+        }
+
+        if (acc.RecordPingFailure() && lastFailure != null)
+        {
+            Logger.LogDebug($"PerformanceDiagnostics ping failed for all candidates: {lastFailure}");
         }
     }
 
@@ -978,6 +1155,10 @@ internal static class PerformanceDiagnostics
 
         internal IPAddress IpAddress { get; set; }
 
+        internal List<IPAddress> CandidateIps { get; } = new();
+
+        internal IReadOnlyList<IPAddress> OrderedCandidates { get; set; } = Array.Empty<IPAddress>();
+
         internal bool ClientConnected { get; set; }
 
         internal bool ServerConnected { get; set; }
@@ -993,7 +1174,7 @@ internal static class PerformanceDiagnostics
         internal int ReceiveBufferBytes { get; set; }
     }
 
-    private readonly struct PingSnapshot
+    internal readonly struct PingSnapshot
     {
         internal double? LastRttMs { get; init; }
 
@@ -1010,6 +1191,34 @@ internal static class PerformanceDiagnostics
         internal bool IsIcmpRestricted { get; init; }
     }
 
+    internal readonly struct TcpRttSnapshot
+    {
+        internal double? LastRttMs { get; init; }
+
+        internal double? AvgRttMs { get; init; }
+
+        internal double? MaxRttMs { get; init; }
+
+        internal double? JitterMs { get; init; }
+    }
+
+    internal readonly struct RttDisplaySnapshot
+    {
+        internal double? LastRttMs { get; init; }
+
+        internal double? AvgRttMs { get; init; }
+
+        internal double? MaxRttMs { get; init; }
+
+        internal double? JitterMs { get; init; }
+
+        internal bool IsTcpFallback { get; init; }
+
+        internal string Status { get; init; }
+
+        internal bool IsIcmpRestricted { get; init; }
+    }
+
     private sealed class PeerAccumulator
     {
         private readonly object _pingLock = new();
@@ -1019,6 +1228,11 @@ internal static class PerformanceDiagnostics
         private double? _jitter;
         private int _consecutiveFailures;
         private int _totalTimeouts;
+
+        private double? _tcpLastRtt;
+        private double? _tcpAvgRtt;
+        private double? _tcpMaxRtt;
+        private double? _tcpJitter;
 
         internal readonly LatencyWindow QueueLatency = new();
         internal readonly LatencyWindow WriteLatency = new();
@@ -1054,12 +1268,47 @@ internal static class PerformanceDiagnostics
             }
         }
 
-        internal void RecordPingFailure()
+        internal bool RecordPingFailure()
         {
             lock (_pingLock)
             {
                 _consecutiveFailures++;
                 _totalTimeouts++;
+                return _consecutiveFailures == 2;
+            }
+        }
+
+        internal void RecordTcpRtt(double rttMs)
+        {
+            lock (_pingLock)
+            {
+                if (_tcpLastRtt.HasValue)
+                {
+                    double diff = Math.Abs(rttMs - _tcpLastRtt.Value);
+                    _tcpJitter = _tcpJitter.HasValue ? (_tcpJitter.Value * 0.75) + (diff * 0.25) : diff;
+                }
+                else
+                {
+                    _tcpJitter = 0;
+                }
+
+                _tcpLastRtt = rttMs;
+                _tcpAvgRtt = _tcpAvgRtt.HasValue ? (_tcpAvgRtt.Value * 0.8) + (rttMs * 0.2) : rttMs;
+                _tcpMaxRtt = _tcpMaxRtt.HasValue ? Math.Max(_tcpMaxRtt.Value, rttMs) : rttMs;
+            }
+        }
+
+        internal TcpRttSnapshot GetTcpRttSnapshot()
+        {
+            lock (_pingLock)
+            {
+                return new TcpRttSnapshot
+                {
+                    LastRttMs = _tcpLastRtt,
+                    AvgRttMs = _tcpAvgRtt,
+                    MaxRttMs = _tcpMaxRtt,
+                    JitterMs = _tcpJitter,
+                };
             }
         }
 
@@ -1111,6 +1360,8 @@ internal static class PerformanceDiagnostics
             {
                 _maxRtt = _lastRtt;
                 _jitter = _lastRtt.HasValue ? 0 : null;
+                _tcpMaxRtt = _tcpLastRtt;
+                _tcpJitter = _tcpLastRtt.HasValue ? 0 : null;
                 _totalTimeouts = 0;
             }
         }

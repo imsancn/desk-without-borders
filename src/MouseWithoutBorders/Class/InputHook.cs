@@ -393,6 +393,11 @@ namespace MouseWithoutBorders.Class
                     return NativeMethods.CallNextHookEx(hMouseHook, nCode, wParam, lParam);
                 }
 
+                if (wParam == WM.WM_MOUSEMOVE && !RawInputRegistered && PollingRateMonitor.IsMeasuring)
+                {
+                    PollingRateMonitor.RecordRawMove(System.Diagnostics.Stopwatch.GetTimestamp(), isPhysical: true);
+                }
+
                 Event.RealInputEventCount++;
 
                 if (MachineStuff.NewDesMachineID == Common.MachineID || MachineStuff.NewDesMachineID == ID.ALL)
@@ -496,6 +501,13 @@ namespace MouseWithoutBorders.Class
             if (IsOwnKeyInput(keyboardHookStruct))
             {
                 return NativeMethods.CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
+            }
+
+            if ((keyboardHookStruct.Flags & (int)WM.LLKHF.UP) == 0 &&
+                (VK)keyboardHookStruct.VkCode == VK.ESCAPE &&
+                PollingRateMonitor.IsMeasuring)
+            {
+                PollingRateMonitor.Stop();
             }
 
             Event.RealInputEventCount++;
