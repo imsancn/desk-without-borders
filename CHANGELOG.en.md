@@ -4,6 +4,13 @@
 
 ---
 
+## v1.8.1
+
+1. **Automated bilingual release notes**: Added `scripts/extract-release-notes.ps1` and wired it into `.github/workflows/release.yml` so tagged GitHub Releases automatically include matching Simplified Chinese and English changelog sections along with `full` / `lite` download notes and SHA-256 verification instructions.
+2. **Backfill support for existing tags**: Added an optional `tag` input to `workflow_dispatch` in `release.yml` to regenerate or update release notes and assets for an existing tag on demand.
+
+---
+
 ## v1.8.0
 
 1. **Switched to .NET 10 LTS**: Moved target framework from `.NET 11` to `.NET 10 LTS` (`net10.0-windows10.0.26100.0`, package version `10.0.16`) for broader runtime availability and 3-year LTS support.

@@ -4,6 +4,13 @@
 
 ---
 
+## v1.8.1
+
+1. **GitHub Release 自动附带中英文更新日志**：新增 `scripts/extract-release-notes.ps1` 并在 `.github/workflows/release.yml` 中集成，推送版本标签自动发布时自动从 `CHANGELOG.md` 与 `CHANGELOG.en.md` 提取对应版本的中英文更新日志，并附带 `full` / `lite` 下载说明与 SHA-256 校验指引。
+2. **支持手动回填历史标签发布说明**：`release.yml` 的 `workflow_dispatch` 新增可选 `tag` 参数，便于按需重新生成或补齐指定标签的 Release 说明与产物。
+
+---
+
 ## v1.8.0
 
 1. **升级至 .NET 10 LTS**：目标框架由 `.NET 11` 切换为长期支持版本 `.NET 10 LTS`（`net10.0-windows10.0.26100.0`，运行时依赖 `10.0.16`），大幅降低精简版（`lite`）的运行库安装门槛。

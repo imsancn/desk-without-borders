@@ -7,7 +7,7 @@ A standalone fork of [`microsoft/PowerToys`](https://github.com/microsoft/PowerT
 - Chinese name: **桌无界** (English short name, executable, directory, and service identifiers use **`DWB`**)
 - Author / Maintainer: [`imsancn`](https://github.com/imsancn)
 - Repository: [`imsancn/desk-without-borders`](https://github.com/imsancn/desk-without-borders)
-- Current version: `v1.8.0`
+- Current version: `v1.8.1`
 - License: GPL-3.0 (see [`LICENSE`](LICENSE); upstream Microsoft MIT notices in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md))
 - Target platform: Windows 10 / 11 (64-bit `win-x64`)
 - Toolchain: `.NET 10 LTS` (builds with `.NET 10+ SDK`)
@@ -58,8 +58,8 @@ See [`CHANGELOG.en.md`](CHANGELOG.en.md) for the full version history (Chinese v
 
 | Folder / Archive | Prerequisite | Notes |
 | :--- | :--- | :--- |
-| `DeskWithoutBorders-v1.8.0-x64-lite` (`DeskWithoutBorders-v1.8.0-x64-lite.zip`) | Requires **.NET 10 Desktop Runtime (x64)** | Compact download when the runtime is already installed |
-| `DeskWithoutBorders-v1.8.0-x64-full` (`DeskWithoutBorders-v1.8.0-x64-full.zip`) | **No dependencies** | Self-contained; extract and run on any Windows 10/11 x64 PC |
+| `DeskWithoutBorders-v1.8.1-x64-lite` (`DeskWithoutBorders-v1.8.1-x64-lite.zip`) | Requires **.NET 10 Desktop Runtime (x64)** | Compact download when the runtime is already installed |
+| `DeskWithoutBorders-v1.8.1-x64-full` (`DeskWithoutBorders-v1.8.1-x64-full.zip`) | **No dependencies** | Self-contained; extract and run on any Windows 10/11 x64 PC |
 
 Both flavors include the same 3 executables (must stay in the same directory):
 - `DWB.exe`: Main app (tray icon, settings window, pairing wizard, input control, and networking)
