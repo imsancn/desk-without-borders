@@ -1467,7 +1467,7 @@ namespace MouseWithoutBorders
                 if (MessageBox.Show(
                     Loc.T(
                         "启用服务模式将安装/更新 DWB.Service，并以 SYSTEM 权限重启桌无界，以便跨屏点击 UAC 弹窗与锁屏界面。\r\n\r\n现有配对密钥与设备列表将自动保留。是否立即切换？",
-                        "Enabling service mode installs/updates DWB.Service and restarts DWB as SYSTEM so you can click UAC prompts and the Lock Screen.\r\n\r\nYour pairing key and devices will be preserved. Switch now?"),
+                        "Enabling service mode installs/updates DWB.Service and restarts Desk without Borders as SYSTEM so you can click UAC prompts and the Lock Screen.\r\n\r\nYour pairing key and devices will be preserved. Switch now?"),
                     Loc.AppName,
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question) == DialogResult.Yes)

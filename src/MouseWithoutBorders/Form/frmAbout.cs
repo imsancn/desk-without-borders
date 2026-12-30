@@ -50,12 +50,12 @@ namespace MouseWithoutBorders
                 "Independently evolved from Microsoft PowerToys Mouse without Borders (GPL-3.0)");
             labelCompanyName.Text = Loc.T(
                 "原作者: Truong Do (Đỗ Đức Trường) | 桌无界维护: imsancn",
-                "Original author: Truong Do (Đỗ Đức Trường) | DWB maintainer: imsancn");
+                "Original author: Truong Do (Đỗ Đức Trường) | Desk without Borders maintainer: imsancn");
             okButton.Text = Loc.T("确定", "OK");
 
             textBoxContributors.Text = Loc.T(
-                "* 桌无界 (Desk without Borders / DWB) 作者 / 维护者: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n",
-                "* Desk without Borders (DWB) Author / Maintainer: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n");
+                "* 桌无界 (Desk without Borders) 作者 / 维护者: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n",
+                "* Desk without Borders Author / Maintainer: imsancn (https://github.com/imsancn/desk-without-borders)\r\n\r\n");
             textBoxContributors.Text += "* Microsoft Garage: Quinn Hawkins, Michael Low, Joe Coplen, Nino Yuniardi, Gwyneth Marshall, David Andrews, Karen Luecking";
             textBoxContributors.Text += "\r\n* Peter Hauge\t\t- Visual Studio";
             textBoxContributors.Text += "\r\n* Bruce Dawson\t\t- Windows Fundamentals";

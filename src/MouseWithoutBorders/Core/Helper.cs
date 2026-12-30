@@ -411,6 +411,7 @@ internal static class Helper
         log += $"ThemeMode: {Setting.Values.ThemeMode}\r\n";
         log += $"Language: {Setting.Values.Language}\r\n";
         log += $"DebugMode: {Setting.Values.DebugMode}\r\n";
+        log += $"LaunchAtStartup: {Setting.Values.LaunchAtStartup}\r\n";
 
         log += $"{Logger.MaskName(Setting.Values.Username)}/{Logger.GetChecksum(Encryption.MyKey)}\r\n";
         log += $"{Logger.MaskName(Common.MachineName)}/{Common.MachineID}/{Common.DesMachineID}\r\n";

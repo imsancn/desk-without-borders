@@ -59,6 +59,10 @@ namespace Microsoft.PowerToys.Settings.UI.Library
 
         [CmdConfigureIgnore]
         [JsonConverter(typeof(BoolPropertyJsonConverter))]
+        public bool LaunchAtStartup { get; set; }
+
+        [CmdConfigureIgnore]
+        [JsonConverter(typeof(BoolPropertyJsonConverter))]
         public bool DebugMode { get; set; }
 
         [CmdConfigureIgnore]
@@ -223,6 +227,7 @@ namespace Microsoft.PowerToys.Settings.UI.Library
             ShowOriginalUI = true;
             UseService = false;
             RunAsAdministrator = false;
+            LaunchAtStartup = false;
             DebugMode = false;
             DebugOverlayOpacity = new IntProperty(94);
             DebugOverlayTopMost = new BoolProperty(true);

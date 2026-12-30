@@ -1765,6 +1765,32 @@ namespace MouseWithoutBorders.Class
             }
         }
 
+        internal bool LaunchAtStartup
+        {
+            get
+            {
+                lock (_loadingSettingsLock)
+                {
+                    return _properties.LaunchAtStartup;
+                }
+            }
+
+            set
+            {
+                lock (_loadingSettingsLock)
+                {
+                    if (_properties.LaunchAtStartup != value)
+                    {
+                        _properties.LaunchAtStartup = value;
+                        if (!PauseInstantSaving)
+                        {
+                            SaveSettings();
+                        }
+                    }
+                }
+            }
+        }
+
         internal bool DebugMode
         {
             get

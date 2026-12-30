@@ -33,8 +33,8 @@ $projects = @(
 )
 
 $flavors = @(
-    @{ Name = "DWB-$versionTag-x64-lite"; SelfContained = "false" },
-    @{ Name = "DWB-$versionTag-x64-full"; SelfContained = "true"  }
+    @{ Name = "DeskWithoutBorders-$versionTag-x64-lite"; SelfContained = "false" },
+    @{ Name = "DeskWithoutBorders-$versionTag-x64-full"; SelfContained = "true"  }
 )
 
 if (-not (Test-Path $distRoot)) {
@@ -43,6 +43,7 @@ if (-not (Test-Path $distRoot)) {
     # Clean up legacy long-named artifacts so dist/ stays clean
     $legacyPatterns = @(
         "MouseWithoutBorders-*",
+        "DWB-$versionTag-*",
         "DWB-$versionTag-FrameworkDependent-win-x64*",
         "DWB-$versionTag-SelfContained-win-x64*",
         "DWB-$versionTag-x64-fd*",
@@ -60,7 +61,7 @@ if (-not (Test-Path $distRoot)) {
     }
 }
 
-Write-Host "Building DWB $versionTag ..." -ForegroundColor Green
+Write-Host "Building Desk without Borders $versionTag ..." -ForegroundColor Green
 
 foreach ($flavor in $flavors) {
     $outDir = Join-Path $distRoot $flavor.Name
@@ -107,6 +108,25 @@ foreach ($flavor in $flavors) {
     }
 }
 
+$checksumPath = $null
+if (-not $SkipZip) {
+    $checksumLines = @()
+    foreach ($flavor in $flavors) {
+        $zp = Join-Path $distRoot "$($flavor.Name).zip"
+        if (Test-Path -LiteralPath $zp) {
+            $hash = (Get-FileHash -LiteralPath $zp -Algorithm SHA256).Hash.ToLowerInvariant()
+            $fileName = Split-Path -Leaf $zp
+            $checksumLines += "$hash  $fileName"
+        }
+    }
+
+    if ($checksumLines.Count -gt 0) {
+        $checksumPath = Join-Path $distRoot "DeskWithoutBorders-$versionTag-SHA256SUMS.txt"
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllLines($checksumPath, $checksumLines, $utf8NoBom)
+    }
+}
+
 Write-Host "`n=== Build Summary ===" -ForegroundColor Green
 foreach ($flavor in $flavors) {
     $outDir = Join-Path $distRoot $flavor.Name
@@ -115,6 +135,10 @@ foreach ($flavor in $flavors) {
     $zipPath = Join-Path $distRoot "$($flavor.Name).zip"
     $zipMB = if (Test-Path $zipPath) { [math]::Round((Get-Item $zipPath).Length / 1MB, 2) } else { 0 }
     Write-Host ("{0}: {1} files, {2} MB uncompressed, {3} MB zip" -f $flavor.Name, $files.Count, $folderMB, $zipMB)
+}
+if ($checksumPath -and (Test-Path -LiteralPath $checksumPath)) {
+    Write-Host "`nSHA-256 Checksums ($checksumPath):" -ForegroundColor Green
+    Get-Content -LiteralPath $checksumPath | ForEach-Object { Write-Host "  $_" }
 }
 
 if (-not $SkipZip) {
@@ -166,7 +190,11 @@ if (-not $SkipZip) {
         if (-not (Test-Path -LiteralPath $SyncDir)) {
             New-Item -ItemType Directory -Path $SyncDir -Force | Out-Null
         }
-        foreach ($zp in $zipPaths) {
+        $syncItems = @($zipPaths)
+        if ($checksumPath -and (Test-Path -LiteralPath $checksumPath)) {
+            $syncItems += $checksumPath
+        }
+        foreach ($zp in $syncItems) {
             $fileName = Split-Path -Leaf $zp
             $dest = Join-Path $SyncDir $fileName
             Copy-Item -LiteralPath $zp -Destination $dest -Force

@@ -2,7 +2,7 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
-    <DotNetRuntimePackageVersion>11.0.1</DotNetRuntimePackageVersion>
+    <DotNetRuntimePackageVersion>10.0.16</DotNetRuntimePackageVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="MessagePack" Version="3.1.9" />

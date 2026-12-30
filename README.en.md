@@ -7,10 +7,10 @@ A standalone fork of [`microsoft/PowerToys`](https://github.com/microsoft/PowerT
 - Chinese name: **桌无界** (English short name, executable, directory, and service identifiers use **`DWB`**)
 - Author / Maintainer: [`imsancn`](https://github.com/imsancn)
 - Repository: [`imsancn/desk-without-borders`](https://github.com/imsancn/desk-without-borders)
-- Current version: `v1.7.0`
+- Current version: `v1.8.0`
 - License: GPL-3.0 (see [`LICENSE`](LICENSE); upstream Microsoft MIT notices in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md))
 - Target platform: Windows 10 / 11 (64-bit `win-x64`)
-- Toolchain: `.NET 11 SDK` (`11.0.101`)
+- Toolchain: `.NET 10 LTS` (builds with `.NET 10+ SDK`)
 - Config file: `%LOCALAPPDATA%\DWB\settings.json` (automatically migrates once from legacy `%LOCALAPPDATA%\MouseWithoutBorders\settings.json` on first launch while keeping the old file as backup)
 - Log directory: `%LOCALAPPDATA%\DWB\Logs\`
 
@@ -36,6 +36,15 @@ A standalone fork of [`microsoft/PowerToys`](https://github.com/microsoft/PowerT
 - **Seamless legacy migration**: Automatically migrates `%LOCALAPPDATA%\MouseWithoutBorders\settings.json` to `%LOCALAPPDATA%\DWB\settings.json` when upgrading from older standalone builds.
 - **Edge-cursor retention on switch (Raw Input)**: Uses Windows Raw Input to capture relative mouse motion so the cursor stays naturally at the exit edge when switching to another machine and resumes smoothly when returning.
 - **Elevated window compatibility (UIPI)**: Supports one-click **Restart as Administrator** from the tray and **Run as Administrator** in settings to fix cursor movement without clicks inside elevated apps or games.
+- **Launch at startup & firewall helper**: Automatic mode-aware startup toggle (`HKCU\Run` / elevated Task Scheduler / Windows Service auto-start), one-click **TCP 15100/15101** Windows Firewall rule toggle, and a manual **Check for Updates** button on the **About** page.
+
+---
+
+## SmartScreen & Antivirus Notice
+
+Release binaries are currently unsigned and use global low-level input hooks (`WH_MOUSE_LL` / `WH_KEYBOARD_LL`) for cross-screen control, so Windows SmartScreen or some antivirus tools may warn on first run:
+- Every release ships with `DeskWithoutBorders-v*-SHA256SUMS.txt` so you can verify archive integrity via `Get-FileHash <zip> -Algorithm SHA256`.
+- For SmartScreen, click **More info → Run anyway** after verifying the download came from the official GitHub Releases page and matches its SHA-256 hash.
 
 ---
 
@@ -49,15 +58,15 @@ See [`CHANGELOG.en.md`](CHANGELOG.en.md) for the full version history (Chinese v
 
 | Folder / Archive | Prerequisite | Notes |
 | :--- | :--- | :--- |
-| `DWB-v1.7.0-x64-lite` (`DWB-v1.7.0-x64-lite.zip`) | Requires **.NET 11 Desktop Runtime (x64)** | Compact download when the runtime is already installed |
-| `DWB-v1.7.0-x64-full` (`DWB-v1.7.0-x64-full.zip`) | **No dependencies** | Self-contained; extract and run on any Windows 10/11 x64 PC |
+| `DeskWithoutBorders-v1.8.0-x64-lite` (`DeskWithoutBorders-v1.8.0-x64-lite.zip`) | Requires **.NET 10 Desktop Runtime (x64)** | Compact download when the runtime is already installed |
+| `DeskWithoutBorders-v1.8.0-x64-full` (`DeskWithoutBorders-v1.8.0-x64-full.zip`) | **No dependencies** | Self-contained; extract and run on any Windows 10/11 x64 PC |
 
 Both flavors include the same 3 executables (must stay in the same directory):
 - `DWB.exe`: Main app (tray icon, settings window, pairing wizard, input control, and networking)
 - `DWBHelper.exe`: Helper process (clipboard and cross-screen file drag-and-drop)
 - `DWBService.exe`: Optional Windows service (only needed for controlling lock screen / UAC prompts)
 
-> If the `lite` package reports a missing runtime, install **.NET 11.0 Desktop Runtime (Windows x64)** from: <https://dotnet.microsoft.com/download/dotnet/11.0>
+> If the `lite` package reports a missing runtime, install **.NET 10.0 Desktop Runtime (Windows x64, LTS)** from: <https://dotnet.microsoft.com/download/dotnet/10.0>
 
 ---
 
@@ -145,7 +154,7 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -RemoveAppDir
 
 ## Building from Source
 
-With **.NET 11 SDK** installed, run the packaging script from the repository root to build both flavors (reads `<Version>` from `Directory.Build.props` automatically):
+With **.NET 10+ SDK** installed, run the packaging script from the repository root to build both flavors (reads `<Version>` from `Directory.Build.props` automatically):
 
 ```powershell
 .\scripts\build-all.ps1

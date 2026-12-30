@@ -4,6 +4,18 @@
 
 ---
 
+## v1.8.0
+
+1. **Switched to .NET 10 LTS**: Moved target framework from `.NET 11` to `.NET 10 LTS` (`net10.0-windows10.0.26100.0`, package version `10.0.16`) for broader runtime availability and 3-year LTS support.
+2. **Launch at Windows startup**: Added a bilingual startup toggle (`StartupManager`) under **Mouse & Control → System & Appearance**, adapting automatically across all three modes: `HKCU\Run\Desk without Borders` (standard), elevated Task Scheduler task `\DeskWithoutBorders\AutoStart` (admin without UAC prompt), and `DWB.Service` `start= auto` (service mode), with automatic migration of legacy `DWB` entries, portable path refresh, and `uninstall.ps1` cleanup.
+3. **One-click Firewall TCP 15100/15101 toggle**: Added an inbound TCP port rule toggle under **Network & IP → Network Security** to resolve connections blocked by Windows Firewall.
+4. **Manual "Check for Updates"**: Added a user-triggered update checker button (`UpdateChecker`) on the **About** page querying GitHub Releases only when clicked.
+5. **Service & Helper crash logging**: Connected `DWBService` and `DWBHelper` to `%LOCALAPPDATA%\DWB\Logs\` with global unhandled exception logging.
+6. **Release hardening, branding & CI/CD**: Embedded `DWB.exe.manifest` (Common-Controls v6, no version drift), removed 12 unused legacy files, renamed release archives to `DeskWithoutBorders-v1.8.0-x64-*.zip` with `DeskWithoutBorders-v*-SHA256SUMS.txt`, aligned external English UI branding to `Desk without Borders` (keeping `DWB` for executables, config directory, and Windows service name for seamless upgrades), and added GitHub Actions CI and tag-driven Release workflows.
+7. **Expanded unit tests**: Added `StartupManagerTests`, `TcpFirewallRuleMatching`, and `UpdateCheckerTests`.
+
+---
+
 ## v1.7.0
 
 1. **Mouse polling rate monitoring**: Added `PollingRateMonitor` and a 40×7 dot-matrix distribution card (`FluentPollingRateCard`) supporting live 125–8000 Hz readouts, automatic tier detection, within-`±10%` percentage stats, and quick stop with `Esc`, integrated into the floating performance overlay and diagnostic snapshot report.

@@ -8,10 +8,10 @@
 
 - 作者 / 维护者：[`imsancn`](https://github.com/imsancn)
 - 项目仓库：[`imsancn/desk-without-borders`](https://github.com/imsancn/desk-without-borders)
-- 当前版本：`v1.7.0`
+- 当前版本：`v1.8.0`
 - 开源协议：GPL-3.0（见 `LICENSE`；上游微软组件 MIT 声明见 `THIRD_PARTY_NOTICES.md`）
 - 目标平台：Windows 10 / 11（64 位 `win-x64`）
-- 工具链：`.NET 11 SDK`（`11.0.101`）
+- 工具链：`.NET 10 LTS`（可用 `.NET 10+ SDK` 编译）
 - 配置文件：`%LOCALAPPDATA%\DWB\settings.json`（首次启动时会自动从旧版 `%LOCALAPPDATA%\MouseWithoutBorders\settings.json` 进行一次性迁移，并保留原文件作为备份）
 - 日志目录：`%LOCALAPPDATA%\DWB\Logs\`
 
@@ -37,6 +37,15 @@
 - **平滑迁移**：从旧版独立构建升级到桌无界（DWB）时，自动迁移 `%LOCALAPPDATA%\MouseWithoutBorders\settings.json` 至 `%LOCALAPPDATA%\DWB\settings.json`。
 - **跨屏光标边缘停留（Raw Input）**：通过 Windows Raw Input 捕获物理鼠标相对位移，鼠标跨屏切换到其他电脑时自然停留在离开屏幕的边缘位置，切回本机时衔接更顺滑。
 - **高权限应用兼容（UIPI）**：支持托盘一键 **以管理员身份重启** 及设置中 **以管理员身份运行**，解决客户端管理员权限应用或游戏内鼠标只能移动无法点击的问题。
+- **开机自动启动**：在「操控与剪贴板 → 系统与外观」中提供开机自启开关，普通模式走注册表 `Run`、管理员模式走计划任务免 UAC 静默启动、服务模式自动设为 `start= auto`；支持一键放行防火墙 `TCP 15100/15101` 端口，并在「关于」页提供手动 **检查更新**。
+
+---
+
+## SmartScreen 与杀软误报说明
+
+发布包当前未购买商业代码签名证书，且程序需使用全局低级键鼠钩子（`WH_MOUSE_LL` / `WH_KEYBOARD_LL`）实现跨屏控制，因此首次运行时可能触发 Windows SmartScreen 提示或部分安全软件误报：
+- 每次正式发布均随包提供 `DeskWithoutBorders-v*-SHA256SUMS.txt` 校验文件，可用 `Get-FileHash <zip> -Algorithm SHA256` 核对完整性；
+- SmartScreen 拦截时点击「更多信息 → 仍要运行」即可；如被杀软拦截，请仅在核对官方仓库来源与 SHA-256 后添加信任。
 
 ---
 
@@ -50,15 +59,15 @@
 
 | 版本目录 / 压缩包 | 目标机前置要求 | 特点 |
 | :--- | :--- | :--- |
-| `DWB-v1.7.0-x64-lite`（`.zip`：`DWB-v1.7.0-x64-lite.zip`，精简版） | 需安装 **.NET 11 Desktop Runtime (x64)** | 体积小巧，适合多台电脑已装运行库时使用 |
-| `DWB-v1.7.0-x64-full`（`.zip`：`DWB-v1.7.0-x64-full.zip`，完整版） | **零依赖** | 自带运行库，解压即用，适合拷贝到新电脑绿色运行 |
+| `DeskWithoutBorders-v1.8.0-x64-lite`（`.zip`：`DeskWithoutBorders-v1.8.0-x64-lite.zip`，精简版） | 需安装 **.NET 10 Desktop Runtime (x64)** | 体积小巧，适合多台电脑已装运行库时使用 |
+| `DeskWithoutBorders-v1.8.0-x64-full`（`.zip`：`DeskWithoutBorders-v1.8.0-x64-full.zip`，完整版） | **零依赖** | 自带运行库，解压即用，适合拷贝到新电脑绿色运行 |
 
 两个版本都包含以下 3 个可执行文件（共享同一目录，功能与性能完全一致）：
 - `DWB.exe`：主程序（系统托盘、设置窗口、配置向导、键鼠控制与网络通信）
 - `DWBHelper.exe`：辅助进程（剪贴板与文件跨屏拖拽协作）
 - `DWBService.exe`：可选 Windows 服务进程（仅在需要跨锁屏 / UAC 界面控制时安装）
 
-> 若运行小体积依赖运行库版提示缺少运行库，请前往微软官网下载安装 **.NET 11.0 Desktop Runtime (Windows x64)**：<https://dotnet.microsoft.com/download/dotnet/11.0>
+> 若运行小体积依赖运行库版提示缺少运行库，请前往微软官网下载安装 **.NET 10.0 Desktop Runtime (Windows x64, LTS)**：<https://dotnet.microsoft.com/download/dotnet/10.0>
 
 ---
 
@@ -148,7 +157,7 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -RemoveAppDir
 
 ## 从源码重新编译
 
-本仓库已完整脱离 PowerToys 工程结构，只需安装 **.NET 11 SDK** 即可在根目录一键编译打包两个版本（自动读取 `Directory.Build.props` 中的 `<Version>`，也支持通过 `-Version` 参数覆盖）：
+本仓库已完整脱离 PowerToys 工程结构，只需安装 **.NET 10+ SDK** 即可在根目录一键编译打包两个版本（自动读取 `Directory.Build.props` 中的 `<Version>`，也支持通过 `-Version` 参数覆盖）：
 
 ```powershell
 .\scripts\build-all.ps1

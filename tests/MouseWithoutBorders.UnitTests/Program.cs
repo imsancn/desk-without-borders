@@ -25,7 +25,8 @@ internal static partial class Program
             MoveBatchOrder, MoveBatchEdges, MoveBatchSubmission, MoveBatchPartialRead, MoveBatchBacklog, MoveBatchAbsoluteCoalescing, MoveBatchRetirementAndContention, QueuedMoveRecords,
             BulkPayloads, BulkCommitAndCancellation, PacingBudget, BulkWorkerIsolation,
             LatestUiOnly, MessageSocketOptions, LatencyPercentiles, DiagnosticIntervals, PollingRateMeasurement, IcmpFirewallRuleMatching,
-            FileTransferCachePathTests, TransferProgressTests, DiagnosticsRttFallback,
+            FileTransferCachePathTests, TransferProgressTests, DiagnosticsRttFallback, StartupManagerTests,
+            TcpFirewallRuleMatching, UpdateCheckerTests,
         ];
 
         if (args.Contains("--stress"))
@@ -766,6 +767,155 @@ internal static partial class Program
         {
             Encryption.MyKey = previousKey;
         }
+    }
+
+    private static void StartupManagerTests()
+    {
+        // 0. Branded startup entry names.
+        Check(StartupManager.RegistryValueName == "Desk without Borders");
+        Check(StartupManager.ScheduledTaskName == @"DeskWithoutBorders\AutoStart");
+
+        // 1. ResolveDesiredMode across all 8 combinations.
+        Check(StartupManager.ResolveDesiredMode(false, false, false) == StartupMode.None);
+        Check(StartupManager.ResolveDesiredMode(false, false, true) == StartupMode.None);
+        Check(StartupManager.ResolveDesiredMode(false, true, false) == StartupMode.None);
+        Check(StartupManager.ResolveDesiredMode(false, true, true) == StartupMode.None);
+        Check(StartupManager.ResolveDesiredMode(true, false, false) == StartupMode.RegistryRun);
+        Check(StartupManager.ResolveDesiredMode(true, false, true) == StartupMode.ScheduledTask);
+        Check(StartupManager.ResolveDesiredMode(true, true, false) == StartupMode.WindowsService);
+        Check(StartupManager.ResolveDesiredMode(true, true, true) == StartupMode.WindowsService);
+
+        // 2. Registry command quoting & path extraction.
+        Check(StartupManager.BuildRegistryCommand(null) == string.Empty);
+        Check(StartupManager.BuildRegistryCommand("   ") == string.Empty);
+        Check(StartupManager.BuildRegistryCommand(@"C:\Program Files\DWB\DWB.exe") == "\"C:\\Program Files\\DWB\\DWB.exe\"");
+        Check(StartupManager.BuildRegistryCommand("\"C:\\DWB\\DWB.exe\"") == "\"C:\\DWB\\DWB.exe\"");
+        Check(StartupManager.ExtractExecutablePathFromCommand("\"C:\\Program Files\\DWB\\DWB.exe\" --arg") == @"C:\Program Files\DWB\DWB.exe");
+        Check(StartupManager.ExtractExecutablePathFromCommand(@"C:\Tools\DWB.exe /quiet") == @"C:\Tools\DWB.exe");
+        Check(StartupManager.ExtractExecutablePathFromCommand("  ") == string.Empty);
+
+        // 3. StartupApproved byte interpretation.
+        Check(StartupManager.IsStartupApprovedByteEnabled(null));
+        Check(StartupManager.IsStartupApprovedByteEnabled([]));
+        Check(StartupManager.IsStartupApprovedByteEnabled([0x02, 0x00, 0x00]));
+        Check(StartupManager.IsStartupApprovedByteEnabled([0x06, 0x00, 0x00]));
+        Check(!StartupManager.IsStartupApprovedByteEnabled([0x03, 0x00, 0x00]));
+        Check(!StartupManager.IsStartupApprovedByteEnabled([0x07, 0x00, 0x00]));
+
+        // 4. Scheduled task XML validity, required settings, and XML escaping.
+        string xml = StartupManager.BuildScheduledTaskXml(@"C:\Tools\A & B <Test>\DWB.exe", "S-1-5-21-1000-2000-3000-1001");
+        var doc = System.Xml.Linq.XDocument.Parse(xml);
+        System.Xml.Linq.XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+        Check(doc.Root?.Element(ns + "Principals")?.Element(ns + "Principal")?.Element(ns + "RunLevel")?.Value == "HighestAvailable");
+        Check(doc.Root?.Element(ns + "Principals")?.Element(ns + "Principal")?.Element(ns + "UserId")?.Value == "S-1-5-21-1000-2000-3000-1001");
+        Check(doc.Root?.Element(ns + "Triggers")?.Element(ns + "LogonTrigger")?.Element(ns + "UserId")?.Value == "S-1-5-21-1000-2000-3000-1001");
+        Check(doc.Root?.Element(ns + "Settings")?.Element(ns + "DisallowStartIfOnBatteries")?.Value == "false");
+        Check(doc.Root?.Element(ns + "Settings")?.Element(ns + "StopIfGoingOnBatteries")?.Value == "false");
+        Check(doc.Root?.Element(ns + "Settings")?.Element(ns + "ExecutionTimeLimit")?.Value == "PT0S");
+        Check(doc.Root?.Element(ns + "Actions")?.Element(ns + "Exec")?.Element(ns + "Command")?.Value == @"C:\Tools\A & B <Test>\DWB.exe");
+        Check(doc.Root?.Element(ns + "Actions")?.Element(ns + "Exec")?.Element(ns + "WorkingDirectory")?.Value == @"C:\Tools\A & B <Test>");
+
+        // 5. CLI command parsing.
+        Check(StartupManager.TryParseCliCommand(["DWB.exe", "SetStartup:Task", "\"C:\\DWB\\DWB.exe\"", "S-1-5-21-1"], out StartupMode m1, out string exe1, out string sid1)
+            && m1 == StartupMode.ScheduledTask && exe1 == @"C:\DWB\DWB.exe" && sid1 == "S-1-5-21-1");
+        Check(StartupManager.TryParseCliCommand(["DWB.exe", "SetStartup:Service"], out StartupMode m2, out _, out _)
+            && m2 == StartupMode.WindowsService);
+        Check(StartupManager.TryParseCliCommand(["DWB.exe", "SetStartup:Disable"], out StartupMode m3, out _, out _)
+            && m3 == StartupMode.None);
+        Check(!StartupManager.TryParseCliCommand(["DWB.exe", "SetStartup:Bogus"], out _, out _, out _));
+        Check(!StartupManager.TryParseCliCommand(["DWB.exe"], out _, out _, out _));
+
+        // 6. LaunchAtStartup persistence: legacy JSON defaults false, true/false round-trips.
+        var mem = new MemorySettings();
+        var utils = new SettingsUtils(mem);
+        const string legacyJson = """
+        {
+          "name": "DWB",
+          "version": "1.7",
+          "properties": {
+            "RunAsAdministrator": { "value": true }
+          }
+        }
+        """;
+        var legacy = utils.DeserializeSettings<MouseWithoutBordersSettings>(legacyJson);
+        var legacyCtx = System.Text.Json.JsonSerializer.Deserialize(legacyJson, SettingsSerializationContext.Default.MouseWithoutBordersSettings);
+        Check(legacy != null && !legacy.Properties.LaunchAtStartup && legacy.Properties.RunAsAdministrator);
+        Check(legacyCtx != null && !legacyCtx.Properties.LaunchAtStartup && legacyCtx.Properties.RunAsAdministrator);
+
+        foreach (bool flag in new[] { true, false })
+        {
+            var s = new MouseWithoutBordersSettings();
+            s.Properties.LaunchAtStartup = flag;
+            string json = s.ToSnapshotJson();
+            var rt = utils.DeserializeSettings<MouseWithoutBordersSettings>(json);
+            string ctxJson = System.Text.Json.JsonSerializer.Serialize(s, SettingsSerializationContext.Default.MouseWithoutBordersSettings);
+            var rtCtx = System.Text.Json.JsonSerializer.Deserialize(ctxJson, SettingsSerializationContext.Default.MouseWithoutBordersSettings);
+            Check(rt != null && rt.Properties.LaunchAtStartup == flag);
+            Check(rtCtx != null && rtCtx.Properties.LaunchAtStartup == flag);
+        }
+    }
+
+    private static void TcpFirewallRuleMatching()
+    {
+        Check(FirewallHelper.TryParseTcpCliCommand("SetTcpFirewall:1", out bool en1) && en1);
+        Check(FirewallHelper.TryParseTcpCliCommand("settcpfirewall:0", out bool en2) && !en2);
+        Check(!FirewallHelper.TryParseTcpCliCommand("SetIcmpFirewall:1", out _));
+        Check(!FirewallHelper.TryParseTcpCliCommand("bogus", out _));
+
+        Check(FirewallHelper.BuildTcpPortsSpec(15100) == "15100,15101");
+        Check(FirewallHelper.BuildTcpPortsSpec(16000) == "16000,16001");
+        Check(FirewallHelper.BuildTcpPortsSpec(0) == "15100,15101");
+        Check(FirewallHelper.BuildTcpPortsSpec(65535) == "15100,15101");
+
+        Check(FirewallHelper.PortSpecCoversPort("*", 15100));
+        Check(FirewallHelper.PortSpecCoversPort("15100, 15101", 15101));
+        Check(FirewallHelper.PortSpecCoversPort("15090-15110", 15100));
+        Check(!FirewallHelper.PortSpecCoversPort("80,443", 15100));
+        Check(!FirewallHelper.PortSpecCoversPort("", 15100));
+
+        Check(FirewallHelper.IsTargetDwbTcpInRule(FirewallHelper.TcpRuleName, null, 6, 1, 1, "15100,15101", 15100));
+        Check(FirewallHelper.IsTargetDwbTcpInRule("Custom", @"C:\Apps\DWB\DWB.exe", 6, 1, 1, "15100,15101", 15100));
+        Check(!FirewallHelper.IsTargetDwbTcpInRule("Custom", @"C:\Apps\DWB\DWB.exe", 6, 1, 1, "15100", 15100));
+        Check(!FirewallHelper.IsTargetDwbTcpInRule("Other App", @"C:\Other\app.exe", 6, 1, 1, "15100,15101", 15100));
+        Check(!FirewallHelper.IsTargetDwbTcpInRule(FirewallHelper.TcpRuleName, null, 17, 1, 1, "15100,15101", 15100));
+        Check(!FirewallHelper.IsTargetDwbTcpInRule(FirewallHelper.TcpRuleName, null, 6, 2, 1, "15100,15101", 15100));
+    }
+
+    private static void UpdateCheckerTests()
+    {
+        Check(UpdateChecker.TryParseVersion("v1.8.0", out Version v1) && v1 == new Version(1, 8, 0, 0));
+        Check(UpdateChecker.TryParseVersion("1.8", out Version v2) && v2 == new Version(1, 8, 0, 0));
+        Check(UpdateChecker.TryParseVersion("V1.8.0-beta.1+abc", out Version v3) && v3 == new Version(1, 8, 0, 0));
+        Check(!UpdateChecker.TryParseVersion("not-a-version", out _));
+
+        Check(UpdateChecker.IsNewerVersion("1.7.0", "v1.8.0"));
+        Check(!UpdateChecker.IsNewerVersion("1.8.0", "v1.8.0.0"));
+        Check(!UpdateChecker.IsNewerVersion("1.9.0", "v1.8.0"));
+
+        const string newerJson = """
+        {
+          "tag_name": "v1.9.0",
+          "html_url": "https://github.com/imsancn/desk-without-borders/releases/tag/v1.9.0",
+          "body": "Performance improvements and bug fixes."
+        }
+        """;
+        UpdateCheckResult r1 = UpdateChecker.ParseGitHubReleaseJson(newerJson, "1.8.0");
+        Check(r1.Status == UpdateCheckStatus.UpdateAvailable);
+        Check(r1.LatestVersion == "1.9.0");
+        Check(r1.ReleaseUrl == "https://github.com/imsancn/desk-without-borders/releases/tag/v1.9.0");
+
+        const string sameJson = """
+        {
+          "tag_name": "v1.8.0",
+          "html_url": "https://evil.example.com/fake"
+        }
+        """;
+        UpdateCheckResult r2 = UpdateChecker.ParseGitHubReleaseJson(sameJson, "1.8.0");
+        Check(r2.Status == UpdateCheckStatus.UpToDate);
+        Check(r2.ReleaseUrl == UpdateChecker.ReleasesPageUrl);
+
+        Check(UpdateChecker.ParseGitHubReleaseJson("{broken", "1.8.0").Status == UpdateCheckStatus.Failed);
+        Check(UpdateChecker.ParseGitHubReleaseJson("", "1.8.0").Status == UpdateCheckStatus.Failed);
     }
 
     private sealed class MemorySettings : IIOProvider

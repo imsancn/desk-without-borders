@@ -4,6 +4,18 @@
 
 ---
 
+## v1.8.0
+
+1. **升级至 .NET 10 LTS**：目标框架由 `.NET 11` 切换为长期支持版本 `.NET 10 LTS`（`net10.0-windows10.0.26100.0`，运行时依赖 `10.0.16`），大幅降低精简版（`lite`）的运行库安装门槛。
+2. **开机自动启动**：在「操控与剪贴板 → 系统与外观」新增开机自启开关（`StartupManager`），自动适配三种运行模式——普通模式使用 `HKCU\Run\Desk without Borders`、管理员模式使用计划任务 `\DeskWithoutBorders\AutoStart` 免 UAC 静默提权、服务模式配置 `DWB.Service` 自动启动并清理旧启动项（自动兼容迁移旧 `DWB` 启动项）；支持便携版路径自动更新与 `uninstall.ps1` 一键卸载清理。
+3. **一键放行核心通信端口（TCP 15100/15101）**：在「网络与 IP → 网络安全」新增 Windows 防火墙 TCP 入站规则开关，解决公用网络或误拒弹窗导致的连接失败问题。
+4. **手动检查更新**：在「关于」页新增「检查更新」按钮（仅在用户点击时请求 GitHub Releases API），有新版本时展示摘要并引导至发布页下载。
+5. **服务与辅助进程日志完善**：为 `DWBService` 与 `DWBHelper` 接入统一日志目录及全局未捕获异常记录，可在内置日志查看器中完整排障。
+6. **正式发版工程化**：将 `DWB.exe.manifest` 改为嵌入主程序（启用 Common-Controls v6 并消除版本漂移），清理 12 个已停用的历史遗留源码文件；`scripts/build-all.ps1` 自动生成 `DeskWithoutBorders-v*-SHA256SUMS.txt` 校验文件；发布包命名升级为 `DeskWithoutBorders-v1.8.0-x64-*.zip` 并统一对外英文展示名为 `Desk without Borders`（底层可执行文件、配置目录与服务名仍保留 `DWB` 保持无缝升级）；新增 GitHub Actions CI（编译+单测）与 Tag 自动 Release 流水线。
+7. **单元测试扩展**：新增 `StartupManagerTests`、`TcpFirewallRuleMatching` 与 `UpdateCheckerTests`。
+
+---
+
 ## v1.7.0
 
 1. **性能监控新增鼠标回报率监测**：新增 `PollingRateMonitor` 与 40×7 点阵分布卡片（`FluentPollingRateCard`），支持 125–8000 Hz 实时读数、自动识别档位、`±10%` 内占比统计、按 `Esc` 快捷停止，同步集成至置顶性能浮窗与诊断快照报告。

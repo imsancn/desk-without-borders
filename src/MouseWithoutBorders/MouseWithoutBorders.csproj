@@ -5,7 +5,8 @@
     <AssemblyName>DWB</AssemblyName>
     <RootNamespace>MouseWithoutBorders</RootNamespace>
     <ApplicationIcon>Logo.ico</ApplicationIcon>
-    <NoWin32Manifest>true</NoWin32Manifest>
+    <ApplicationManifest>DWB.exe.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
     <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
@@ -30,29 +31,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Remove="Control\Machine2.Designer.cs" />
-    <Compile Remove="Control\MachineMatrix.Designer.cs" />
-    <Compile Remove="Form\frmLogon.cs" />
-    <Compile Remove="Form\frmLogon.Designer.cs" />
-    <Compile Remove="Form\Settings\SettingsPage.Designer.cs" />
-    <Compile Remove="Form\Settings\SettingsPage1.Designer.cs" />
-    <Compile Remove="Form\Settings\SettingsPage2.Designer.cs" />
-    <Compile Remove="Form\Settings\SettingsPage3.Designer.cs" />
-    <Compile Remove="Form\Settings\SettingsPage4.Designer.cs" />
-    <EmbeddedResource Remove="Control\Machine2.resx" />
-    <EmbeddedResource Remove="Control\MachineMatrix.resx" />
-    <EmbeddedResource Remove="Form\frmLogon.resx" />
-    <EmbeddedResource Remove="Form\Settings\SettingsPage.resx" />
-    <EmbeddedResource Remove="Form\Settings\SettingsPage1.resx" />
-    <EmbeddedResource Remove="Form\Settings\SettingsPage2.resx" />
-    <EmbeddedResource Remove="Form\Settings\SettingsPage3.resx" />
-    <EmbeddedResource Remove="Form\Settings\SettingsPage4.resx" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <None Update="DWB.exe.manifest">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
     <Content Include="Icon\*.png" />
     <Content Include="Logo.ico" />
   </ItemGroup>

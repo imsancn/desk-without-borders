@@ -26,9 +26,13 @@ internal static class FirewallHelper
 {
     internal const string CliEnableArg = "SetIcmpFirewall:1";
     internal const string CliDisableArg = "SetIcmpFirewall:0";
+    internal const string CliEnableTcpArg = "SetTcpFirewall:1";
+    internal const string CliDisableTcpArg = "SetTcpFirewall:0";
     internal const string FallbackRuleName = "Desk without Borders (ICMPv4-In)";
     internal const string FallbackRuleNameV6 = "Desk without Borders (ICMPv6-In)";
+    internal const string TcpRuleName = "Desk without Borders (TCP-In)";
 
+    private const int NetFwIpProtocolTcp = 6;
     private const int NetFwIpProtocolIcmpV4 = 1;
     private const int NetFwIpProtocolIcmpV6 = 58;
     private const int NetFwRuleDirIn = 1;
@@ -51,6 +55,106 @@ internal static class FirewallHelper
 
         enable = false;
         return false;
+    }
+
+    internal static bool TryParseTcpCliCommand(string arg, out bool enable)
+    {
+        if (string.Equals(arg, CliEnableTcpArg, StringComparison.OrdinalIgnoreCase))
+        {
+            enable = true;
+            return true;
+        }
+
+        if (string.Equals(arg, CliDisableTcpArg, StringComparison.OrdinalIgnoreCase))
+        {
+            enable = false;
+            return true;
+        }
+
+        enable = false;
+        return false;
+    }
+
+    internal static string BuildTcpPortsSpec(int basePort)
+    {
+        int p = (basePort <= 0 || basePort >= 65535) ? 15100 : basePort;
+        return $"{p},{p + 1}";
+    }
+
+    internal static bool PortSpecCoversPort(string localPorts, int port)
+    {
+        if (string.IsNullOrWhiteSpace(localPorts) || port <= 0 || port > 65535)
+        {
+            return false;
+        }
+
+        string trimmed = localPorts.Trim();
+        if (string.Equals(trimmed, "*", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        string[] parts = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (string part in parts)
+        {
+            int dash = part.IndexOf('-');
+            if (dash > 0)
+            {
+                if (int.TryParse(part.AsSpan(0, dash).Trim(), out int start) &&
+                    int.TryParse(part.AsSpan(dash + 1).Trim(), out int end) &&
+                    port >= start && port <= end)
+                {
+                    return true;
+                }
+            }
+            else if (int.TryParse(part, out int single) && single == port)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool IsTargetDwbTcpInRule(
+        string name,
+        string applicationName,
+        int protocol,
+        int direction,
+        int action,
+        string localPorts,
+        int basePort)
+    {
+        if (protocol != NetFwIpProtocolTcp ||
+            direction != NetFwRuleDirIn ||
+            action != NetFwActionAllow)
+        {
+            return false;
+        }
+
+        int p1 = (basePort <= 0 || basePort >= 65535) ? 15100 : basePort;
+        int p2 = p1 + 1;
+
+        if (string.Equals(name, TcpRuleName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        bool coversBoth = PortSpecCoversPort(localPorts, p1) && PortSpecCoversPort(localPorts, p2);
+        if (!coversBoth)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(applicationName) &&
+            applicationName.EndsWith("DWB.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return !string.IsNullOrWhiteSpace(name) &&
+               (name.Contains("Desk without Borders", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("DWB", StringComparison.OrdinalIgnoreCase));
     }
 
     internal static bool IsTargetIcmpEchoInRule(
@@ -356,6 +460,180 @@ internal static class FirewallHelper
         }
     }
 
+    internal static bool TryGetDwbTcpInboundEnabled(int basePort, out bool enabled, out string error)
+    {
+        enabled = false;
+        error = null;
+
+        if (!OperatingSystem.IsWindows())
+        {
+            error = "Windows Firewall is only available on Windows.";
+            return false;
+        }
+
+        object policyObj = null;
+        object rulesObj = null;
+        try
+        {
+            Type policyType = Type.GetTypeFromProgID("HNetCfg.FwPolicy2");
+            if (policyType == null)
+            {
+                error = "HNetCfg.FwPolicy2 COM class not available.";
+                return false;
+            }
+
+            policyObj = Activator.CreateInstance(policyType);
+            dynamic policy = policyObj;
+            int activeProfiles = (int)policy.CurrentProfileTypes;
+            rulesObj = policy.Rules;
+            dynamic rules = rulesObj;
+
+            foreach (dynamic rule in rules)
+            {
+                try
+                {
+                    string name = (string)rule.Name;
+                    string appName = (string)rule.ApplicationName;
+                    int protocol = (int)rule.Protocol;
+                    int direction = (int)rule.Direction;
+                    int action = (int)rule.Action;
+                    string localPorts = (string)rule.LocalPorts;
+
+                    if (IsTargetDwbTcpInRule(name, appName, protocol, direction, action, localPorts, basePort) &&
+                        IsRuleActiveForProfiles((bool)rule.Enabled, (int)rule.Profiles, activeProfiles))
+                    {
+                        enabled = true;
+                        return true;
+                    }
+                }
+                finally
+                {
+                    ReleaseComObject(rule);
+                }
+            }
+
+            enabled = false;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug($"TryGetDwbTcpInboundEnabled failed: {ex.Message}");
+            enabled = false;
+            error = ex.Message;
+            return false;
+        }
+        finally
+        {
+            ReleaseComObject(rulesObj);
+            ReleaseComObject(policyObj);
+        }
+    }
+
+    internal static bool SetDwbTcpInboundEnabledInProcess(bool enable, int basePort, out string error)
+    {
+        error = null;
+
+        if (!OperatingSystem.IsWindows())
+        {
+            error = "Windows Firewall is only available on Windows.";
+            return false;
+        }
+
+        object policyObj = null;
+        object rulesObj = null;
+        object newRuleObj = null;
+        try
+        {
+            Type policyType = Type.GetTypeFromProgID("HNetCfg.FwPolicy2");
+            if (policyType == null)
+            {
+                error = "HNetCfg.FwPolicy2 COM class not available.";
+                return false;
+            }
+
+            policyObj = Activator.CreateInstance(policyType);
+            dynamic policy = policyObj;
+            rulesObj = policy.Rules;
+            dynamic rules = rulesObj;
+
+            int matched = 0;
+            foreach (dynamic rule in rules)
+            {
+                try
+                {
+                    string name = (string)rule.Name;
+                    string appName = (string)rule.ApplicationName;
+                    int protocol = (int)rule.Protocol;
+                    int direction = (int)rule.Direction;
+                    int action = (int)rule.Action;
+                    string localPorts = (string)rule.LocalPorts;
+
+                    if (IsTargetDwbTcpInRule(name, appName, protocol, direction, action, localPorts, basePort))
+                    {
+                        rule.Enabled = enable;
+                        matched++;
+                    }
+                }
+                finally
+                {
+                    ReleaseComObject(rule);
+                }
+            }
+
+            if (enable && matched == 0)
+            {
+                Type ruleType = Type.GetTypeFromProgID("HNetCfg.FWRule");
+                if (ruleType == null)
+                {
+                    error = "HNetCfg.FWRule COM class not available.";
+                    return false;
+                }
+
+                newRuleObj = Activator.CreateInstance(ruleType);
+                dynamic newRule = newRuleObj;
+                newRule.Name = TcpRuleName;
+                newRule.Description = "Allow inbound TCP ports for Desk without Borders communication.";
+                newRule.Protocol = NetFwIpProtocolTcp;
+                newRule.LocalPorts = BuildTcpPortsSpec(basePort);
+                newRule.Direction = NetFwRuleDirIn;
+                newRule.Action = NetFwActionAllow;
+                newRule.Profiles = NetFwProfileAll;
+                newRule.Enabled = true;
+                rules.Add(newRule);
+                matched = 1;
+            }
+
+            Logger.Log($"SetDwbTcpInboundEnabledInProcess({enable}, {basePort}) updated {matched} TCP rule(s).");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Log($"SetDwbTcpInboundEnabledInProcess({enable}, {basePort}) failed: {ex.Message}");
+            error = ex.Message;
+            return false;
+        }
+        finally
+        {
+            ReleaseComObject(newRuleObj);
+            ReleaseComObject(rulesObj);
+            ReleaseComObject(policyObj);
+        }
+    }
+
+    internal static FirewallOperationResult SetDwbTcpInboundEnabled(bool enable, int basePort)
+    {
+        if (Program.HasElevatedInputPrivilege())
+        {
+            return SetDwbTcpInboundEnabledInProcess(enable, basePort, out string err)
+                ? new FirewallOperationResult(FirewallApplyStatus.Succeeded, null)
+                : new FirewallOperationResult(FirewallApplyStatus.Failed, err);
+        }
+
+        return RunElevatedFirewallCli(
+            enable ? CliEnableTcpArg : CliDisableTcpArg,
+            "TCP firewall rule");
+    }
+
     internal static FirewallOperationResult SetIcmpEchoInboundEnabled(bool enable)
     {
         if (Program.HasElevatedInputPrivilege())
@@ -365,12 +643,19 @@ internal static class FirewallHelper
                 : new FirewallOperationResult(FirewallApplyStatus.Failed, err);
         }
 
+        return RunElevatedFirewallCli(
+            enable ? CliEnableArg : CliDisableArg,
+            "ICMPv4 firewall rule");
+    }
+
+    private static FirewallOperationResult RunElevatedFirewallCli(string arguments, string description)
+    {
         try
         {
             var psi = new ProcessStartInfo
             {
                 FileName = Application.ExecutablePath,
-                Arguments = enable ? CliEnableArg : CliDisableArg,
+                Arguments = arguments,
                 UseShellExecute = true,
                 Verb = "runas",
                 WindowStyle = ProcessWindowStyle.Hidden,
@@ -399,12 +684,12 @@ internal static class FirewallHelper
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            Logger.Log("User canceled UAC prompt for ICMPv4 firewall rule.");
+            Logger.Log($"User canceled UAC prompt for {description}.");
             return new FirewallOperationResult(FirewallApplyStatus.Canceled, null);
         }
         catch (Exception ex)
         {
-            Logger.Log($"SetIcmpEchoInboundEnabled({enable}) failed: {ex.Message}");
+            Logger.Log($"RunElevatedFirewallCli({arguments}) failed: {ex.Message}");
             return new FirewallOperationResult(FirewallApplyStatus.Failed, ex.Message);
         }
     }

@@ -200,12 +200,13 @@ namespace MouseWithoutBorders.Class
             string binPathValue = string.IsNullOrWhiteSpace(normalizedAppData)
                 ? $"\"\\\"{normalizedExe}\\\"\""
                 : $"\"\\\"{normalizedExe}\\\" \\\"{normalizedAppData}\\\"\"";
+            string startMode = Setting.Values.LaunchAtStartup ? "auto" : "demand";
 
             bool installed = IsServiceInstalled();
             if (installed)
             {
                 StopServiceIfRunning(5000);
-                string configArgs = $"config {ServiceName} binPath= {binPathValue} DisplayName= \"{ServiceDisplayName}\" start= demand";
+                string configArgs = $"config {ServiceName} binPath= {binPathValue} DisplayName= \"{ServiceDisplayName}\" start= {startMode}";
                 int exitCode = RunScCommand(configArgs, out string output);
                 if (exitCode != 0)
                 {
@@ -214,12 +215,12 @@ namespace MouseWithoutBorders.Class
                     return false;
                 }
 
-                Logger.Log($"Updated service {ServiceName} configuration.");
+                Logger.Log($"Updated service {ServiceName} configuration (start={startMode}).");
                 return true;
             }
             else
             {
-                string createArgs = $"create {ServiceName} binPath= {binPathValue} DisplayName= \"{ServiceDisplayName}\" start= demand";
+                string createArgs = $"create {ServiceName} binPath= {binPathValue} DisplayName= \"{ServiceDisplayName}\" start= {startMode}";
                 int exitCode = RunScCommand(createArgs, out string output);
                 if (exitCode != 0)
                 {
@@ -228,7 +229,7 @@ namespace MouseWithoutBorders.Class
                     return false;
                 }
 
-                Logger.Log($"Created service {ServiceName}.");
+                Logger.Log($"Created service {ServiceName} (start={startMode}).");
                 return true;
             }
         }
@@ -337,6 +338,11 @@ namespace MouseWithoutBorders.Class
                 Setting.Values.SaveSettings(synchronous: true);
             }
 
+            if (Setting.Values.LaunchAtStartup && !Program.IsRunningAsSystem())
+            {
+                StartupManager.RemoveRegistryRunEntry();
+            }
+
             string arguments = exitCurrentOnSuccess
                 ? $"ServiceStart \"{userLocalAppData}\" WaitPid:{Environment.ProcessId}"
                 : $"ServiceStart \"{userLocalAppData}\"";
@@ -439,6 +445,11 @@ namespace MouseWithoutBorders.Class
             bool ok = EnsureServiceInstalledAndConfigured(serviceExe, appData, out string error)
                 && StartInstalledService(out error);
 
+            if (ok && Setting.Values.LaunchAtStartup && StartupManager.IsScheduledTaskInstalled())
+            {
+                _ = StartupManager.TryDeleteScheduledTask(out _);
+            }
+
             if (!ok)
             {
                 Logger.Log($"ExecuteElevatedServiceStart failed: {error}");
@@ -487,9 +498,12 @@ namespace MouseWithoutBorders.Class
                 _ = UninstallService(out _);
             }
 
+            string relaunchArgs = Setting.Values.LaunchAtStartup
+                ? $"WaitPid:{Environment.ProcessId} {StartupManager.SyncStartupArg}"
+                : $"WaitPid:{Environment.ProcessId}";
             int pid = Launch.CreateProcessInInputDesktopSession(
                 $"\"{Application.ExecutablePath}\"",
-                $"WaitPid:{Environment.ProcessId}",
+                relaunchArgs,
                 "default",
                 1);
 

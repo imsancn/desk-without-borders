@@ -2,11 +2,15 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using System;
 using System.Diagnostics;
+using System.Threading.Tasks;
 
+using ManagedCommon;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using SettingsHelper = Microsoft.PowerToys.Settings.UI.Library.Utilities.Helper;
 
 namespace MouseWithoutBordersService
 {
@@ -28,32 +32,62 @@ namespace MouseWithoutBordersService
         [STAThread]
         private static void Main()
         {
-            if (PowerToys.GPOWrapper.GPOWrapper.GetConfiguredMouseWithoutBordersEnabledValue() == PowerToys.GPOWrapper.GpoRuleConfigured.Disabled
-                || PowerToys.GPOWrapper.GPOWrapper.GetConfiguredMwbAllowServiceModeValue() == PowerToys.GPOWrapper.GpoRuleConfigured.Disabled )
+            string[] args = Environment.GetCommandLineArgs();
+            if (args.Length > 1 && !string.IsNullOrWhiteSpace(args[1]))
             {
-                // TODO: Add logging.
-                // Logger.LogWarning("Tried to start with a GPO policy setting the utility to always be disabled. Please contact your systems administrator.");
+                SettingsHelper.UserLocalAppDataPath = args[1].Trim().Trim('"');
+            }
+
+            ManagedCommon.Logger.InitializeLogger("\\DWB\\Logs");
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            {
+                if (e.ExceptionObject is Exception ex)
+                {
+                    ManagedCommon.Logger.LogError("[DWBService] Unhandled exception", ex);
+                }
+                else
+                {
+                    ManagedCommon.Logger.LogError($"[DWBService] Unhandled non-Exception object: {e.ExceptionObject}");
+                }
+            };
+            TaskScheduler.UnobservedTaskException += (_, e) =>
+            {
+                ManagedCommon.Logger.LogError("[DWBService] Unobserved task exception", e.Exception);
+            };
+
+            if (PowerToys.GPOWrapper.GPOWrapper.GetConfiguredMouseWithoutBordersEnabledValue() == PowerToys.GPOWrapper.GpoRuleConfigured.Disabled
+                || PowerToys.GPOWrapper.GPOWrapper.GetConfiguredMwbAllowServiceModeValue() == PowerToys.GPOWrapper.GpoRuleConfigured.Disabled)
+            {
+                ManagedCommon.Logger.LogWarning("[DWBService] Blocked by GPO policy.");
                 return;
             }
 
-            string[] args = Environment.GetCommandLineArgs();
             CmdArgs.Value = args;
-            var builder = Host.CreateDefaultBuilder(args);
-
-            var host = builder
-            .UseWindowsService(options =>
+            ManagedCommon.Logger.LogInfo("[DWBService] Starting host.");
+            try
             {
-                options.ServiceName = "DWB.Service";
-            })
-            .ConfigureServices(services =>
-            {
-                services.AddHostedService<Worker>();
-            })
-            .Build();
+                var builder = Host.CreateDefaultBuilder(args);
 
-            CmdArgs.StopServiceDelegate = async () => { await host.StopAsync(); };
-            host.Run();
-            host.StopAsync();
+                var host = builder
+                .UseWindowsService(options =>
+                {
+                    options.ServiceName = "DWB.Service";
+                })
+                .ConfigureServices(services =>
+                {
+                    services.AddHostedService<Worker>();
+                })
+                .Build();
+
+                CmdArgs.StopServiceDelegate = async () => { await host.StopAsync(); };
+                host.Run();
+                host.StopAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                ManagedCommon.Logger.LogError("[DWBService] Fatal error", ex);
+                throw;
+            }
         }
     }
 }

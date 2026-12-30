@@ -100,6 +100,7 @@ namespace MouseWithoutBorders.Class
             {
                 bool skipAutoElevate = false;
                 bool skipServiceMode = false;
+                bool syncStartup = args.Skip(1).Any(a => string.Equals(a?.Trim(), StartupManager.SyncStartupArg, StringComparison.OrdinalIgnoreCase));
 
                 if (firstArg.Equals("ServiceStart", StringComparison.OrdinalIgnoreCase))
                 {
@@ -124,6 +125,28 @@ namespace MouseWithoutBorders.Class
                     if (!ok)
                     {
                         Logger.Log($"SetIcmpFirewall({enableIcmp}) failed: {err}");
+                    }
+
+                    Environment.ExitCode = ok ? 0 : 1;
+                    return;
+                }
+                else if (FirewallHelper.TryParseTcpCliCommand(firstArg, out bool enableTcp))
+                {
+                    bool ok = FirewallHelper.SetDwbTcpInboundEnabledInProcess(enableTcp, Setting.Values.TcpPort, out string err);
+                    if (!ok)
+                    {
+                        Logger.Log($"SetTcpFirewall({enableTcp}) failed: {err}");
+                    }
+
+                    Environment.ExitCode = ok ? 0 : 1;
+                    return;
+                }
+                else if (StartupManager.TryParseCliCommand(args, out StartupMode startupMode, out string startupExe, out string startupSid))
+                {
+                    bool ok = StartupManager.ApplyElevatedStartupInProcess(startupMode, startupExe, startupSid, out string err);
+                    if (!ok)
+                    {
+                        Logger.Log($"SetStartup({startupMode}) failed: {err}");
                     }
 
                     Environment.ExitCode = ok ? 0 : 1;
@@ -326,6 +349,22 @@ namespace MouseWithoutBorders.Class
                 MouseWithoutBorders.Theme.ThemeManager.Initialize(Setting.Values.ThemeMode);
                 MouseWithoutBorders.Localization.LanguageManager.Initialize(Setting.Values.Language);
                 PerformanceDiagnostics.SetEnabled(Setting.Values.DebugMode);
+
+                try
+                {
+                    if (syncStartup && !runningAsSystem && Setting.Values.LaunchAtStartup)
+                    {
+                        _ = Task.Run(() => StartupManager.ApplyStartup(true, useService: false, Setting.Values.RunAsAdministrator));
+                    }
+                    else
+                    {
+                        StartupManager.RefreshPortableStartupPathIfNeeded();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log($"Startup sync warning: {ex.Message}");
+                }
 
                 InitAndCleanup.Init();
                 if (!Common.RunOnLogonDesktop)

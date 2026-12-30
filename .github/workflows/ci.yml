@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build solution (Release)
+        run: dotnet build MouseWithoutBorders.slnx -c Release --no-incremental
+
+      - name: Run unit tests
+        run: dotnet run --project tests/MouseWithoutBorders.UnitTests/MouseWithoutBorders.UnitTests.csproj -c Release --no-build

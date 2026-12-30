@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build solution (Release)
+        run: dotnet build MouseWithoutBorders.slnx -c Release --no-incremental
+
+      - name: Run unit tests
+        run: dotnet run --project tests/MouseWithoutBorders.UnitTests/MouseWithoutBorders.UnitTests.csproj -c Release --no-build
+
+      - name: Package lite & full archives with SHA-256 checksums
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $ver = "${{ github.ref_name }}".TrimStart('v', 'V')
+            ./scripts/build-all.ps1 -Version $ver -NoOpenCloud
+          } else {
+            ./scripts/build-all.ps1 -NoOpenCloud
+          }
+
+      - name: Create or update GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/DeskWithoutBorders-*-x64-lite.zip
+            dist/DeskWithoutBorders-*-x64-full.zip
+            dist/DeskWithoutBorders-*-SHA256SUMS.txt

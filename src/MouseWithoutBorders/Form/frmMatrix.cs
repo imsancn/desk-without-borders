@@ -154,6 +154,8 @@ namespace MouseWithoutBorders
         private FluentToggleSwitch _toggleShareClipboard;
         private FluentToggleSwitch _toggleTransferFile;
         private FluentToggleSwitch _toggleClipNetStatus;
+        private FluentToggleSwitch _toggleLaunchAtStartup;
+        private bool _updatingStartup;
         private FluentToggleSwitch _toggleRunAsAdmin;
         private FluentToggleSwitch _toggleUseService;
         private FluentToggleSwitch _toggleDebugMode;
@@ -183,10 +185,13 @@ namespace MouseWithoutBorders
         private FluentCard _cardNetworkOptions;
         private FluentToggleSwitch _toggleSameSubNet;
         private FluentToggleSwitch _toggleReverseLookup;
+        private FluentToggleSwitch _toggleAllowTcpPorts;
         private FluentToggleSwitch _toggleAllowIcmpPing;
         private Label _lblSameSubNetTitle;
         private Label _lblReverseLookupTitle;
+        private Label _lblAllowTcpPortsTitle;
         private Label _lblAllowIcmpPingTitle;
+        private bool _updatingTcpFirewall;
         private bool _updatingIcmpFirewall;
         private FluentCard _cardName2Ip;
         private Label _lblName2IpTitle;
@@ -222,6 +227,8 @@ namespace MouseWithoutBorders
         private Panel _aboutStack;
         private FluentCard _cardAboutHero;
         private FluentCard _cardAboutInfo;
+        private FluentButton _buttonCheckUpdate;
+        private bool _checkingUpdates;
 
         // Page 7: Performance Debug (visible only when DebugMode is enabled)
         private Panel _debugStack;
@@ -951,6 +958,7 @@ namespace MouseWithoutBorders
             else if (index == PageIndexNetwork)
             {
                 LayoutNetworkPage();
+                _ = RefreshTcpFirewallToggleAsync();
                 _ = RefreshIcmpFirewallToggleAsync();
             }
             else if (index == PageIndexLogs)
@@ -1823,6 +1831,7 @@ namespace MouseWithoutBorders
 
             // Group 3: System & Appearance
             _cardSystemGroup = new FluentCard { CornerRadius = 10f };
+            _toggleLaunchAtStartup = CreateToggle("开机自动启动", "Launch at Windows startup", CheckBoxLaunchAtStartup_CheckedChanged);
             _toggleRunAsAdmin = CreateToggle("启动时自动以管理员身份运行", "Run as administrator on startup", CheckBoxRunAsAdmin_CheckedChanged);
             _toggleUseService = CreateToggle("服务模式（支持 UAC 弹窗与锁屏控制）", "Service mode (UAC & Lock Screen)", CheckBoxUseService_CheckedChanged);
             _toggleUseService.Enabled = !Setting.Values.AllowServiceModeIsGpoConfigured;
@@ -1893,6 +1902,7 @@ namespace MouseWithoutBorders
 
             PopulateSettingsCard(_cardSystemGroup, ("系统与外观", "System & Appearance"), new ((string, string), (string, string), Control, Action<Label>)[]
             {
+                (("开机自动启动", "Launch at Windows startup"), ("登录 Windows 时自动启动；管理员或服务模式下自动免 UAC 静默启动", "Start automatically with Windows; elevates silently in Admin or Service mode"), _toggleLaunchAtStartup, null),
                 (("启动时自动以管理员身份运行", "Run as administrator on startup"), ("确保游戏、任务管理器等高权限窗口可跨屏正常操作", "Allows controlling elevated windows such as games and Task Manager"), _toggleRunAsAdmin, null),
                 (("服务模式（支持 UAC 弹窗与锁屏控制）", "Service mode (UAC & Lock Screen)"), ("以 SYSTEM 系统服务运行，可跨屏点击 UAC 弹窗与锁屏界面（自动保留配对密钥）", "Run as SYSTEM via Windows service to click UAC prompts and Lock Screen (keeps pairing key)"), _toggleUseService, null),
                 (("调试模式（性能监控）", "Debug mode (performance monitor)"), ("启用网络延迟 RTT、接收堆积与吞吐率实时诊断（关闭时零开销）", "Monitor live RTT, RX backlog, and throughput (zero overhead when off)"), _toggleDebugMode, null),
@@ -2151,6 +2161,13 @@ namespace MouseWithoutBorders
                     Setting.Values.ReverseLookup = _toggleReverseLookup.Checked;
                 }
             });
+            _toggleAllowTcpPorts = CreateToggle("放行核心通信端口（TCP 15100/15101）", "Allow core ports in Firewall (TCP 15100/15101)", (_, _) =>
+            {
+                if (!loadingUi && !_updatingTcpFirewall)
+                {
+                    _ = ApplyTcpFirewallToggleAsync(_toggleAllowTcpPorts.Checked);
+                }
+            });
             _toggleAllowIcmpPing = CreateToggle("允许局域网 Ping 检测（ICMP）", "Allow LAN ping probes (ICMP)", (_, _) =>
             {
                 if (!loadingUi && !_updatingIcmpFirewall)
@@ -2163,6 +2180,7 @@ namespace MouseWithoutBorders
             {
                 (("仅限同一子网", "Same subnet only"), ("拒绝来自不同局域网子网的连接请求（跨网段或 VPN 使用时请关闭）", "Reject connections from other subnets (disable for VPN or routed LANs)"), _toggleSameSubNet, lbl => _lblSameSubNetTitle = lbl),
                 (("验证远程计算机 IP 地址", "Validate remote PC IP"), ("通过反向解析校验远程计算机身份是否与 IP 匹配", "Verify remote machine identity against reverse DNS lookup"), _toggleReverseLookup, lbl => _lblReverseLookupTitle = lbl),
+                (("放行核心通信端口（TCP 15100/15101）", "Allow core ports in Firewall (TCP 15100/15101)"), ("在 Windows 防火墙放行桌无界默认通信端口（解决公用网络或误拒弹窗导致连不上的问题，需管理员权限）", "Allow Desk without Borders inbound TCP ports in Windows Firewall to fix blocked connections (requires admin)"), _toggleAllowTcpPorts, lbl => _lblAllowTcpPortsTitle = lbl),
                 (("允许局域网 Ping 检测（ICMP）", "Allow LAN ping probes (ICMP)"), ("放行本机 Windows 防火墙 ICMPv4 / ICMPv6 入站回显，供对端检测网络延迟（两端均需开启，需管理员权限）", "Allow inbound ICMPv4 / ICMPv6 echo in Windows Firewall for RTT monitoring (enable on both PCs; requires admin)"), _toggleAllowIcmpPing, lbl => _lblAllowIcmpPingTitle = lbl),
             });
 
@@ -2320,6 +2338,95 @@ namespace MouseWithoutBorders
             }
 
             _networkStack.Size = new Size(w, y);
+        }
+
+        private async Task RefreshTcpFirewallToggleAsync()
+        {
+            if (_toggleAllowTcpPorts == null || IsDisposed || _updatingTcpFirewall)
+            {
+                return;
+            }
+
+            int basePort = Setting.Values.TcpPort;
+            bool? state = await Task.Run(() =>
+                FirewallHelper.TryGetDwbTcpInboundEnabled(basePort, out bool enabled, out _) ? (bool?)enabled : null);
+
+            if (IsDisposed || _toggleAllowTcpPorts == null || _updatingTcpFirewall || !state.HasValue)
+            {
+                return;
+            }
+
+            _updatingTcpFirewall = true;
+            try
+            {
+                _toggleAllowTcpPorts.Checked = state.Value;
+            }
+            finally
+            {
+                _updatingTcpFirewall = false;
+            }
+        }
+
+        private async Task ApplyTcpFirewallToggleAsync(bool desired)
+        {
+            if (_toggleAllowTcpPorts == null || IsDisposed)
+            {
+                return;
+            }
+
+            _updatingTcpFirewall = true;
+            _toggleAllowTcpPorts.Enabled = false;
+            int basePort = Setting.Values.TcpPort;
+            try
+            {
+                FirewallOperationResult res = await Task.Run(() => FirewallHelper.SetDwbTcpInboundEnabled(desired, basePort));
+                bool? actual = await Task.Run(() =>
+                    FirewallHelper.TryGetDwbTcpInboundEnabled(basePort, out bool cur, out _) ? (bool?)cur : null);
+
+                if (IsDisposed || _toggleAllowTcpPorts == null)
+                {
+                    return;
+                }
+
+                _toggleAllowTcpPorts.Checked = actual ?? (res.Status == FirewallApplyStatus.Succeeded ? desired : !desired);
+
+                switch (res.Status)
+                {
+                    case FirewallApplyStatus.Succeeded:
+                        ShowTip(
+                            ToolTipIcon.Info,
+                            desired
+                                ? Loc.F("已放行 Windows 防火墙核心通信端口（TCP {0}/{1}）。", "Allowed Windows Firewall inbound TCP ports ({0}/{1}).", basePort, basePort + 1)
+                                : Loc.F("已禁用桌无界 Windows 防火墙 TCP {0}/{1} 入站规则。", "Disabled Windows Firewall inbound TCP rule ({0}/{1}).", basePort, basePort + 1),
+                            4000);
+                        break;
+
+                    case FirewallApplyStatus.Canceled:
+                        ShowTip(
+                            ToolTipIcon.Info,
+                            Loc.T("已取消管理员授权，防火墙规则未更改。", "Administrator prompt canceled. Firewall rule unchanged."),
+                            3500);
+                        break;
+
+                    default:
+                        ShowTip(
+                            ToolTipIcon.Error,
+                            string.IsNullOrWhiteSpace(res.ErrorMessage)
+                                ? Loc.T("更新 Windows 防火墙 TCP 端口规则失败。", "Failed to update Windows Firewall TCP port rule.")
+                                : res.ErrorMessage,
+                            5000);
+                        break;
+                }
+            }
+            finally
+            {
+                if (!IsDisposed && _toggleAllowTcpPorts != null)
+                {
+                    _toggleAllowTcpPorts.Enabled = true;
+                }
+
+                _updatingTcpFirewall = false;
+            }
         }
 
         private async Task RefreshIcmpFirewallToggleAsync()
@@ -2612,7 +2719,24 @@ namespace MouseWithoutBorders
                 using var dlg = new FrmAbout();
                 dlg.ShowDialog(this);
             };
+            _buttonCheckUpdate = new FluentButton
+            {
+                Variant = FluentButtonVariant.Primary,
+                Size = new Size(S(136), S(32)),
+                Location = new Point(btnAboutDetails.Right + S(10), ry + S(6)),
+            };
+            RegisterLanguageBinding(() =>
+            {
+                if (!_checkingUpdates)
+                {
+                    _buttonCheckUpdate.Text = Loc.T("检查更新", "Check for Updates");
+                }
+            });
+            _buttonCheckUpdate.Text = Loc.T("检查更新", "Check for Updates");
+            _buttonCheckUpdate.Click += async (_, _) => await CheckForUpdatesAsync();
+
             _cardAboutInfo.Controls.Add(btnAboutDetails);
+            _cardAboutInfo.Controls.Add(_buttonCheckUpdate);
             _cardAboutInfo.Height = ry + S(52);
             _cardAboutInfo.Resize += (_, _) =>
             {
@@ -2652,6 +2776,72 @@ namespace MouseWithoutBorders
             y = _cardAboutInfo.Bottom + S(18);
 
             _aboutStack.Size = new Size(w, y);
+        }
+
+        private async Task CheckForUpdatesAsync()
+        {
+            if (_checkingUpdates || _buttonCheckUpdate == null || IsDisposed)
+            {
+                return;
+            }
+
+            _checkingUpdates = true;
+            _buttonCheckUpdate.Enabled = false;
+            _buttonCheckUpdate.Text = Loc.T("正在检查...", "Checking...");
+            try
+            {
+                UpdateCheckResult res = await UpdateChecker.CheckLatestReleaseAsync(Application.ProductVersion);
+                if (IsDisposed)
+                {
+                    return;
+                }
+
+                switch (res.Status)
+                {
+                    case UpdateCheckStatus.UpToDate:
+                        ShowTip(
+                            ToolTipIcon.Info,
+                            Loc.F("当前已是最新版本（v{0}）。", "You are already on the latest version (v{0}).", res.CurrentVersion),
+                            4000);
+                        break;
+
+                    case UpdateCheckStatus.UpdateAvailable:
+                    {
+                        string msg = string.IsNullOrWhiteSpace(res.ReleaseNotesSnippet)
+                            ? Loc.F("发现新版本 v{0}（当前 v{1}）。\r\n是否打开 GitHub 发布页面下载？", "New version v{0} is available (current v{1}).\r\nOpen the GitHub release page to download?", res.LatestVersion, res.CurrentVersion)
+                            : Loc.F("发现新版本 v{0}（当前 v{1}）。\r\n\r\n{2}\r\n\r\n是否打开 GitHub 发布页面下载？", "New version v{0} is available (current v{1}).\r\n\r\n{2}\r\n\r\nOpen the GitHub release page to download?", res.LatestVersion, res.CurrentVersion, res.ReleaseNotesSnippet);
+                        if (MessageBox.Show(msg, Loc.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                        {
+                            try
+                            {
+                                Process.Start(new ProcessStartInfo(res.ReleaseUrl) { UseShellExecute = true });
+                            }
+                            catch (Exception ex)
+                            {
+                                Logger.Log(ex);
+                            }
+                        }
+
+                        break;
+                    }
+
+                    default:
+                        ShowTip(
+                            ToolTipIcon.Warning,
+                            Loc.F("检查更新失败：{0}", "Update check failed: {0}", res.ErrorMessage ?? "Network error"),
+                            5000);
+                        break;
+                }
+            }
+            finally
+            {
+                _checkingUpdates = false;
+                if (!IsDisposed && _buttonCheckUpdate != null)
+                {
+                    _buttonCheckUpdate.Enabled = true;
+                    _buttonCheckUpdate.Text = Loc.T("检查更新", "Check for Updates");
+                }
+            }
         }
 
         #endregion
@@ -4122,7 +4312,9 @@ namespace MouseWithoutBorders
                 _toggleBlockScreenSaver.Checked = Setting.Values.BlockScreenSaver;
                 _toggleMoveRelatively.Checked = Setting.Values.MoveMouseRelatively;
                 _toggleClipNetStatus.Checked = Setting.Values.ShowClipNetStatus;
+                _toggleLaunchAtStartup.Checked = Setting.Values.LaunchAtStartup;
                 _toggleRunAsAdmin.Checked = Setting.Values.RunAsAdministrator;
+                _ = RefreshStartupToggleFromOsAsync();
                 _toggleUseService.Checked = Setting.Values.UseService || Program.IsRunningAsSystem();
                 _toggleUseService.Enabled = !Setting.Values.AllowServiceModeIsGpoConfigured;
                 _toggleDebugMode.Checked = Setting.Values.DebugMode;
@@ -4437,6 +4629,7 @@ namespace MouseWithoutBorders
             }
 
             LayoutDevicesPage();
+            _ = RefreshTcpFirewallToggleAsync();
             _ = RefreshIcmpFirewallToggleAsync();
         }
 
@@ -4634,6 +4827,114 @@ namespace MouseWithoutBorders
             Setting.Values.EasyMouse = (int)SelectedIndexToEasyMouse(_comboEasyMouseOption.SelectedIndex);
         }
 
+        private async Task RefreshStartupToggleFromOsAsync()
+        {
+            if (_toggleLaunchAtStartup == null || IsDisposed)
+            {
+                return;
+            }
+
+            StartupMode active = await Task.Run(() => StartupManager.DetectCurrentStartupMode(Program.IsRunningAsSystem()));
+            if (IsDisposed || _toggleLaunchAtStartup == null || _updatingStartup)
+            {
+                return;
+            }
+
+            bool isEnabled = active != StartupMode.None;
+            if (_toggleLaunchAtStartup.Checked == isEnabled)
+            {
+                return;
+            }
+
+            _updatingStartup = true;
+            try
+            {
+                _toggleLaunchAtStartup.Checked = isEnabled;
+            }
+            finally
+            {
+                _updatingStartup = false;
+            }
+        }
+
+        private void CheckBoxLaunchAtStartup_CheckedChanged(object sender, EventArgs e)
+        {
+            if (loadingUi || _updatingStartup)
+            {
+                return;
+            }
+
+            _ = ApplyStartupToggleAsync(_toggleLaunchAtStartup.Checked);
+        }
+
+        private async Task ApplyStartupToggleAsync(bool desired, bool suppressDisabledToast = false)
+        {
+            if (_toggleLaunchAtStartup == null || IsDisposed)
+            {
+                return;
+            }
+
+            _updatingStartup = true;
+            _toggleLaunchAtStartup.Enabled = false;
+            bool useService = Setting.Values.UseService || Program.IsRunningAsSystem();
+            bool runAsAdmin = Setting.Values.RunAsAdministrator;
+            try
+            {
+                StartupOperationResult res = await Task.Run(() =>
+                    StartupManager.ApplyStartup(desired, useService, runAsAdmin));
+
+                if (IsDisposed || _toggleLaunchAtStartup == null)
+                {
+                    return;
+                }
+
+                if (res.Status == StartupApplyStatus.Succeeded)
+                {
+                    Setting.Values.LaunchAtStartup = desired;
+                    _toggleLaunchAtStartup.Checked = desired;
+                    if (!suppressDisabledToast)
+                    {
+                        string msg = desired
+                            ? res.ActiveMode switch
+                            {
+                                StartupMode.WindowsService => Loc.T("已开启开机自动启动（系统服务自启，支持锁屏界面）。", "Startup enabled (Windows Service auto-start, works on Lock Screen)."),
+                                StartupMode.ScheduledTask => Loc.T("已开启开机自动启动（计划任务，管理员免 UAC 静默启动）。", "Startup enabled (Scheduled Task, silent admin elevation)."),
+                                _ => Loc.T("已开启开机自动启动（注册表启动项）。", "Startup enabled (Registry Run entry)."),
+                            }
+                            : Loc.T("已关闭开机自动启动。", "Startup disabled.");
+                        ShowTip(ToolTipIcon.Info, msg, 4000);
+                    }
+                }
+                else if (res.Status == StartupApplyStatus.Canceled)
+                {
+                    _toggleLaunchAtStartup.Checked = !desired;
+                    ShowTip(
+                        ToolTipIcon.Info,
+                        Loc.T("已取消管理员授权，开机启动设置未更改。", "Administrator prompt canceled. Startup setting unchanged."),
+                        3500);
+                }
+                else
+                {
+                    _toggleLaunchAtStartup.Checked = !desired;
+                    ShowTip(
+                        ToolTipIcon.Error,
+                        string.IsNullOrWhiteSpace(res.ErrorMessage)
+                            ? Loc.T("更新开机启动设置失败。", "Failed to update startup setting.")
+                            : Loc.F("更新开机启动设置失败：{0}", "Failed to update startup setting: {0}", res.ErrorMessage),
+                        5000);
+                }
+            }
+            finally
+            {
+                if (!IsDisposed && _toggleLaunchAtStartup != null)
+                {
+                    _toggleLaunchAtStartup.Enabled = true;
+                }
+
+                _updatingStartup = false;
+            }
+        }
+
         private void CheckBoxRunAsAdmin_CheckedChanged(object sender, EventArgs e)
         {
             if (loadingUi)
@@ -4643,6 +4944,11 @@ namespace MouseWithoutBorders
 
             Setting.Values.RunAsAdministrator = _toggleRunAsAdmin.Checked;
             Setting.Values.SaveSettings();
+
+            if (Setting.Values.LaunchAtStartup && !Setting.Values.UseService && !Program.IsRunningAsSystem())
+            {
+                _ = ApplyStartupToggleAsync(true, suppressDisabledToast: false);
+            }
 
             if (_toggleRunAsAdmin.Checked && !Program.HasElevatedInputPrivilege())
             {
@@ -4673,7 +4979,7 @@ namespace MouseWithoutBorders
                     if (MessageBox.Show(
                         Loc.T(
                             "启用服务模式将安装/更新 DWB.Service，并以 SYSTEM 权限重启桌无界，以便跨屏点击 UAC 弹窗与锁屏界面。\r\n\r\n现有配对密钥与设备列表将自动保留。是否立即切换？",
-                            "Enabling service mode installs/updates DWB.Service and restarts DWB as SYSTEM so you can click UAC prompts and the Lock Screen.\r\n\r\nYour pairing key and devices will be preserved. Switch now?"),
+                            "Enabling service mode installs/updates DWB.Service and restarts Desk without Borders as SYSTEM so you can click UAC prompts and the Lock Screen.\r\n\r\nYour pairing key and devices will be preserved. Switch now?"),
                         Loc.AppName,
                         MessageBoxButtons.YesNo,
                         MessageBoxIcon.Question) == DialogResult.Yes)
@@ -4700,7 +5006,7 @@ namespace MouseWithoutBorders
                     if (MessageBox.Show(
                         Loc.T(
                             "退出服务模式将停止并卸载 DWB.Service，并以当前用户身份重新启动桌无界。\r\n\r\n现有配对密钥与设备列表将自动保留。是否立即退出服务模式？",
-                            "Exiting service mode stops and uninstalls DWB.Service and restarts DWB as the current user.\r\n\r\nYour pairing key and devices will be preserved. Exit service mode now?"),
+                            "Exiting service mode stops and uninstalls DWB.Service and restarts Desk without Borders as the current user.\r\n\r\nYour pairing key and devices will be preserved. Exit service mode now?"),
                         Loc.AppName,
                         MessageBoxButtons.YesNo,
                         MessageBoxIcon.Question) == DialogResult.Yes)

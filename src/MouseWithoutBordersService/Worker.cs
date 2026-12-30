@@ -41,6 +41,7 @@ namespace MouseWithoutBordersService
         private void Log(string message)
         {
             _infoLogger(_logger, message, null);
+            ManagedCommon.Logger.LogInfo($"[DWBService] {message}");
         }
 
         private void LogDebug(string message)

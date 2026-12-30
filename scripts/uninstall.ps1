@@ -356,6 +356,30 @@ if (-not $isAdmin) {
     }
 }
 
+# Remove scheduled elevated startup tasks (\DeskWithoutBorders\AutoStart and legacy \DWB\AutoStart)
+if (-not $LegacyOnly) {
+    foreach ($taskName in @("DeskWithoutBorders\AutoStart", "DWB\AutoStart")) {
+        & schtasks.exe /Query /TN $taskName *> $null
+        if ($LASTEXITCODE -eq 0) {
+            if ($isAdmin) {
+                if ($DryRun) {
+                    Write-Action "计划任务 $taskName"
+                } else {
+                    & schtasks.exe /Delete /TN $taskName /F *> $null
+                    if ($LASTEXITCODE -eq 0) {
+                        Write-Action "计划任务 $taskName"
+                    } else {
+                        Write-Warning "移除计划任务失败：$taskName"
+                        $script:ErrorCount++
+                    }
+                }
+            } else {
+                Write-NeedAdmin "计划任务 $taskName"
+            }
+        }
+    }
+}
+
 # Legacy registry keys (always)
 Remove-TargetPath -Path "HKCU:\SOFTWARE\Microsoft\MouseWithoutBorders" -Label "旧版用户注册表项"
 Remove-TargetPath -Path "HKLM:\SOFTWARE\Microsoft\MouseWithoutBorders" -Label "旧版系统注册表项" -RequireAdmin

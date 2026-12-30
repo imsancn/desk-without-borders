@@ -33,10 +33,30 @@ namespace MouseWithoutBorders
         [STAThread]
         private static void Main()
         {
+            ManagedCommon.Logger.InitializeLogger("\\DWB\\Logs");
+            Application.ThreadException += (_, e) =>
+            {
+                ManagedCommon.Logger.LogError("[DWBHelper] UI thread exception", e.Exception);
+            };
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            {
+                if (e.ExceptionObject is Exception ex)
+                {
+                    ManagedCommon.Logger.LogError("[DWBHelper] Unhandled exception", ex);
+                }
+                else
+                {
+                    ManagedCommon.Logger.LogError($"[DWBHelper] Unhandled non-Exception object: {e.ExceptionObject}");
+                }
+            };
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) =>
+            {
+                ManagedCommon.Logger.LogError("[DWBHelper] Unobserved task exception", e.Exception);
+            };
+
             if (PowerToys.GPOWrapper.GPOWrapper.GetConfiguredMouseWithoutBordersEnabledValue() == PowerToys.GPOWrapper.GpoRuleConfigured.Disabled)
             {
-                // TODO: Add logging.
-                // Logger.LogWarning("Tried to start with a GPO policy setting the utility to always be disabled. Please contact your systems administrator.");
+                ManagedCommon.Logger.LogWarning("[DWBHelper] Blocked by GPO policy.");
                 return;
             }
 
@@ -88,9 +108,19 @@ namespace MouseWithoutBorders
             Application.SetCompatibleTextRenderingDefault(false);
 
             dotForm = new FormDot();
-            Application.Run(FormHelper = new FormHelper());
-
-            etwTrace?.Dispose();
+            try
+            {
+                Application.Run(FormHelper = new FormHelper());
+            }
+            catch (Exception ex)
+            {
+                ManagedCommon.Logger.LogError("[DWBHelper] Fatal error", ex);
+                throw;
+            }
+            finally
+            {
+                etwTrace?.Dispose();
+            }
         }
     }
 }
